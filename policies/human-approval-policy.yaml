@@ -1,6 +1,6 @@
 human_approval:
   required_when:
-    - amount_cents_above: 50000
+    - amount_cents_above: 10000
     - tool_admin: true
     - disposition: ask
   timeout_seconds: 86400

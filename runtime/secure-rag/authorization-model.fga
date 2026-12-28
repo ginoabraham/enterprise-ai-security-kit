@@ -3,7 +3,12 @@ model
 
 type user
 
+type tenant
+  relations
+    define member: [user]
+
 type document
   relations
+    define tenant: [tenant]
     define reader: [user]
-    define tenant: [user]
+    define can_read: reader and member from tenant

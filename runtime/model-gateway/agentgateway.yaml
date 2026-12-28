@@ -1,13 +1,20 @@
 # Original Agentgateway-oriented template for this kit.
 # Agentgateway itself is Apache-2.0 and is not vendored here.
+# Terminate TLS in front of this listener. Model IDs are allowlisted
+# by the kit policy; this template does not inspect prompt text for a
+# provider name.
 binds:
   - port: 8080
     listeners:
-      - protocol: HTTP
+      - protocol: HTTPS
         routes:
           - matches:
               - path:
                   prefix: /v1/models
+              - path:
+                  prefix: /v1/chat/completions
+              - path:
+                  prefix: /v1/responses
             policies:
               ai:
                 promptGuard:

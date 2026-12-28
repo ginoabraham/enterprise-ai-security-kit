@@ -43,6 +43,59 @@ Original kit material is under the MIT License. Upstream licenses
 include MIT, Apache-2.0, CC-BY-4.0, and CC-BY-SA-4.0. ShareAlike
 material is cited and not adapted.
 
+## Use this kit in a project
+
+1. Copy the kit into the application repository, or install it from this
+   repository with `python3 -m pip install -e ".[dev]"`.
+2. Copy `policies/tool-allowlist.yaml` and replace the sample tools with
+   the project's real tools, scopes, and integer amount limits.
+3. Put `skills/enterprise-ai-security/SKILL.md` where the project's agent
+   can load it, and follow that skill before changing agent code.
+4. Issue a short-lived session token for each agent run. Bind the token
+   to the subject, agent, tenant, SPIFFE ID, scopes, and run ID.
+5. Register every tool on `ControlPlane` and call tools only through
+   `invoke_tool` or `govern()`. Do not give the agent a direct tool handle.
+6. Send model calls through `complete()`, and retrieve documents through
+   `retrieve()` or `retrieve_for_model()` before they reach a model.
+7. Keep monetary values as integer cents. Floats, strings, and negative
+   amounts are denied.
+8. Run `make test` and `make gate` in CI. A release fails closed if the
+   security tests or required policy files are missing.
+
+```python
+from pathlib import Path
+
+from enterprise_ai_security import ControlPlane
+from enterprise_ai_security.identity import TokenIssuer
+from enterprise_ai_security.models import ToolCall
+
+issuer = TokenIssuer("replace-this-with-a-32-char-secret!!")
+plane = ControlPlane(policy_path=Path("policies/tool-allowlist.yaml"), issuer=issuer)
+
+def get_record(_claims, arguments):
+    return {"record_id": arguments["record_id"]}
+
+plane.register_tool("get_record", get_record)
+token = issuer.issue(
+    subject="user-a",
+    agent_id="agent-a",
+    tenant_id="tenant-a",
+    scopes=["records:read"],
+    max_amount_cents=50000,
+    spiffe_id="spiffe://example.local/ns/agents/sa/agent-a",
+    run_id="run-1",
+)
+decision, result = plane.invoke_tool(
+    token,
+    ToolCall(name="get_record", arguments={"record_id": "REC-1"}),
+)
+```
+
+Framework examples live in `examples/`. Optional OPA, OpenFGA, SPIRE,
+NeMo, and Agentgateway adapters are under `src/enterprise_ai_security/adapters/`
+and `runtime/`. Use them only after the local control plane is on the
+execution path.
+
 ## Quick start
 
 ```bash

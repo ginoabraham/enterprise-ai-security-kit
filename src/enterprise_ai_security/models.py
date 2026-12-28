@@ -17,6 +17,9 @@ class SessionClaims:
     max_amount_cents: int
     spiffe_id: str
     run_id: str
+    jti: str
+    expires_at: int
+    delegation_depth: int = 0
     delegated_by: str | None = None
 
 

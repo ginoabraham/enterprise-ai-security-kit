@@ -68,9 +68,46 @@ class ControlPlane:
         self.models = ModelGateway(self.policy)
         self._tools: dict[str, ToolHandler] = {}
         self._approvals: dict[str, ApprovalRecord] = {}
-        self._approval_ttl_seconds = approval_ttl_seconds
+        self._approval_ttl_seconds = self._load_approval_ttl(policy_path, approval_ttl_seconds)
         if self.policy.bundle.kill_switch:
             self.breaker.kill()
+
+    def _load_approval_ttl(self, policy_path: Path, fallback: int) -> int:
+        approval_path = policy_path.parent / "human-approval-policy.yaml"
+        if not approval_path.is_file():
+            return fallback
+        import yaml
+
+        raw = yaml.safe_load(approval_path.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            return fallback
+        section = raw.get("human_approval", {})
+        if not isinstance(section, dict):
+            return fallback
+        timeout = section.get("timeout_seconds", fallback)
+        if isinstance(timeout, bool) or not isinstance(timeout, int) or timeout <= 0:
+            return fallback
+        return timeout
+
+    def _audit(
+        self,
+        *,
+        claims: SessionClaims | None,
+        action: str,
+        decision: str,
+        details: dict[str, Any],
+        tenant_id: str = "",
+    ) -> Any:
+        return self.audit.append(
+            action=action,
+            decision=decision,
+            actor=claims.agent_id if claims else "anonymous",
+            tenant_id=claims.tenant_id if claims else tenant_id,
+            subject=claims.subject if claims else "",
+            spiffe_id=claims.spiffe_id if claims else "",
+            run_id=claims.run_id if claims else "",
+            details=details,
+        )
 
     def register_tool(self, name: str, handler: ToolHandler) -> None:
         self._tools[name] = handler
@@ -111,11 +148,11 @@ class ControlPlane:
         error: SecurityError,
         tenant_id: str = "",
     ) -> Decision:
-        event = self.audit.append(
+        event = self._audit(
+            claims=claims,
             action=action,
             decision="deny",
-            actor=claims.agent_id if claims else "anonymous",
-            tenant_id=claims.tenant_id if claims else tenant_id,
+            tenant_id=tenant_id,
             details={"code": error.code, "reason": str(error)},
         )
         return Decision(disposition="deny", code=error.code, reason=str(error), audit_id=event.event_id)
@@ -133,11 +170,10 @@ class ControlPlane:
                 and amount > policy.require_approval_above_cents
                 and not self._approval_matches(approval_id, claims, call)
             ):
-                event = self.audit.append(
+                event = self._audit(
+                    claims=claims,
                     action=call.name,
                     decision="ask",
-                    actor=claims.agent_id,
-                    tenant_id=claims.tenant_id,
                     details={"amount_cents": amount},
                 )
                 return Decision(
@@ -149,11 +185,10 @@ class ControlPlane:
                 )
             if approval_id is not None and approval_id in self._approvals:
                 self._approvals[approval_id].used = True
-            event = self.audit.append(
+            event = self._audit(
+                claims=claims,
                 action=call.name,
                 decision="allow",
-                actor=claims.agent_id,
-                tenant_id=claims.tenant_id,
                 details={"arguments": sorted(call.arguments)},
             )
             return Decision(disposition="allow", code="ALLOW", reason="policy allowed", audit_id=event.event_id)
@@ -182,42 +217,51 @@ class ControlPlane:
             result = handler(claims, call.arguments)
         except Exception:
             self.breaker.record_failure()
-            self.audit.append(
+            self._audit(
+                claims=claims,
                 action=call.name,
                 decision="error",
-                actor=claims.agent_id,
-                tenant_id=claims.tenant_id,
                 details={"outcome": "failure"},
             )
             raise
         self.breaker.record_success()
-        self.audit.append(
+        self._audit(
+            claims=claims,
             action=call.name,
             decision="allow",
-            actor=claims.agent_id,
-            tenant_id=claims.tenant_id,
             details={"outcome": "success"},
         )
         return decision, result
 
-    def complete(self, token: str, *, model_id: str, user_text: str, untrusted_document: str | None = None) -> str:
+    def complete(
+        self,
+        token: str,
+        *,
+        model_id: str,
+        user_text: str,
+        untrusted_document: str | None = None,
+        document: Document | None = None,
+    ) -> str:
         claims: SessionClaims | None = None
         try:
             claims = self.issuer.verify(token)
             self.breaker.before_call()
+            document_text = untrusted_document
+            if document is not None:
+                self.rag.assert_model_export(document)
+                document_text = document.body
             output = self.models.complete(
                 model_id=model_id,
                 user_text=user_text,
-                untrusted_document=untrusted_document,
+                untrusted_document=document_text,
             )
         except SecurityError as exc:
             self._deny(claims=claims, action="model.complete", error=exc)
             raise
-        self.audit.append(
+        self._audit(
+            claims=claims,
             action="model.complete",
             decision="allow",
-            actor=claims.agent_id,
-            tenant_id=claims.tenant_id,
             details={"model_id": model_id},
         )
         return output
@@ -231,11 +275,10 @@ class ControlPlane:
         except SecurityError as exc:
             self._deny(claims=claims, action="rag.retrieve", error=exc)
             raise
-        self.audit.append(
+        self._audit(
+            claims=claims,
             action="rag.retrieve",
             decision="allow",
-            actor=claims.agent_id,
-            tenant_id=claims.tenant_id,
             details={"doc_id": doc_id},
         )
         return document
@@ -275,11 +318,10 @@ class ControlPlane:
         except SecurityError as exc:
             self._deny(claims=claims, action="agent.delegate", error=exc)
             raise
-        self.audit.append(
+        self._audit(
+            claims=claims,
             action="agent.delegate",
             decision="allow",
-            actor=claims.agent_id,
-            tenant_id=claims.tenant_id,
             details={"child_agent_id": child_agent_id, "scopes": scopes},
         )
         return child

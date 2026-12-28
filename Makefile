@@ -14,4 +14,4 @@ lint:
 	$(PY) -m bandit -q -r src -ll
 
 gate:
-	PYTHONPATH=src $(PY) -m enterprise_ai_security.release_gate
+	PYTHONPATH=src $(PY) -m enterprise_ai_security.cli gate --root .

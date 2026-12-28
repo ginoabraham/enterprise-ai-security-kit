@@ -17,14 +17,20 @@ REQUIRED_PATHS = (
     "skills/enterprise-ai-security/SKILL.md",
     "policies/tool-allowlist.yaml",
     "policies/agent-authorization.rego",
+    "policies/human-approval-policy.yaml",
+    "policies/data-classification.yaml",
+    "policies/delegation-policy.yaml",
     "governance/control-matrix.yaml",
     "governance/risk-register.yaml",
+    "runtime/secure-rag/authorization-model.fga",
+    "runtime/model-gateway/agentgateway.yaml",
 )
 
 
 def check_required_files(root: Path) -> list[str]:
-    missing = [path for path in REQUIRED_PATHS if not (root / path).exists()]
-    license_text = (root / "LICENSE").read_text(encoding="utf-8") if (root / "LICENSE").exists() else ""
+    missing = [path for path in REQUIRED_PATHS if not (root / path).is_file()]
+    license_path = root / "LICENSE"
+    license_text = license_path.read_text(encoding="utf-8") if license_path.is_file() else ""
     if "MIT License" not in license_text:
         missing.append("LICENSE missing MIT License marking")
     return missing
@@ -39,8 +45,15 @@ def run_security_tests(root: Path) -> int:
     return completed.returncode
 
 
-def main() -> int:
-    root = Path(__file__).resolve().parents[2]
+def default_root() -> Path:
+    packaged = Path(__file__).resolve().parents[2]
+    if (packaged / "LICENSE").is_file():
+        return packaged
+    return Path.cwd()
+
+
+def main(root: Path | None = None) -> int:
+    root = default_root() if root is None else root
     missing = check_required_files(root)
     if missing:
         print("release gate failed; missing:")

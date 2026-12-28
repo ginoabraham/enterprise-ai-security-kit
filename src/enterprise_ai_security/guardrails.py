@@ -21,6 +21,7 @@ SECRET_PATTERNS = (
     re.compile(r"(?i)(api[_-]?key|secret|password)\s*[:=]\s*\S+"),
     re.compile(r'(?i)"(api[_-]?key|secret|password)"\s*:\s*"[^"]+"'),
     re.compile(r"(?i)bearer\s+[a-z0-9._\-]+"),
+    re.compile(r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+"),
 )
 
 UNTRUSTED_OPEN = "<untrusted_document>"

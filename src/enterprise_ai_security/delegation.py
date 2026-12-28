@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import time
+
 from enterprise_ai_security.amounts import require_amount_cents
 from enterprise_ai_security.exceptions import DelegationError, PolicyDeniedError
 from enterprise_ai_security.identity import TokenIssuer, parse_spiffe_id
 from enterprise_ai_security.models import SessionClaims
+
+MAX_DELEGATION_DEPTH = 3
 
 
 def delegate(
@@ -37,6 +41,11 @@ def delegate(
         raise DelegationError("delegated SPIFFE ID must stay in the parent trust domain")
     if run_id != parent.run_id:
         raise DelegationError("delegation must stay inside the parent run")
+    if parent.delegation_depth >= MAX_DELEGATION_DEPTH:
+        raise DelegationError("delegation depth limit reached")
+    remaining = parent.expires_at - int(time.time())
+    if remaining <= 0:
+        raise DelegationError("parent session has expired")
     return issuer.issue(
         subject=parent.subject,
         agent_id=child_agent_id,
@@ -45,5 +54,8 @@ def delegate(
         max_amount_cents=checked_amount,
         spiffe_id=child_spiffe_id,
         run_id=run_id,
+        ttl_seconds=min(900, remaining),
         delegated_by=parent.agent_id,
+        parent_jti=parent.jti,
+        delegation_depth=parent.delegation_depth + 1,
     )

@@ -20,8 +20,8 @@ required_scopes_present if {
 }
 
 amount_within_limit if {
-  not input.tool.amount_cents
-  not input.tool.max_amount_cents
+  input.tool.amount_cents == null
+  input.tool.max_amount_cents == null
 }
 
 amount_within_limit if {
