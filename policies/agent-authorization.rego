@@ -11,6 +11,7 @@ allow if {
   tenant_matches
   required_scopes_present
   arguments_allowed
+  not invalid_nested_amount
   amount_within_limit
   approval_satisfied
 }
@@ -21,12 +22,18 @@ tenant_matches if {
   input.session.tenant_id == input.resource.tenant_id
 }
 
+valid_scope(s) if {
+  is_string(s)
+  trim_space(s) != ""
+}
+
 required_scopes_present if {
   is_array(input.tool.scopes)
   is_array(input.session.scopes)
   count(input.tool.scopes) > 0
+  every s in input.tool.scopes { valid_scope(s) }
   required := {s | s := input.tool.scopes[_]}
-  granted := {s | s := input.session.scopes[_]}
+  granted := {s | s := input.session.scopes[_]; valid_scope(s)}
   required - granted == set()
 }
 
@@ -54,6 +61,16 @@ non_negative_int(value) if {
   is_number(value)
   floor(value) == value
   value >= 0
+}
+
+invalid_nested_amount if {
+  is_object(input.tool.arguments)
+  walk(input.tool.arguments, [path, val])
+  count(path) > 0
+  key := path[count(path) - 1]
+  is_string(key)
+  endswith(key, "_cents")
+  not non_negative_int(val)
 }
 
 has_arg_amount if {

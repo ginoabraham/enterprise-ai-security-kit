@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import signal
 import stat
 import subprocess
 import threading
@@ -18,6 +19,19 @@ DEFAULT_ALLOWLIST: frozenset[str] = frozenset()
 DEFAULT_MAX_OUTPUT_BYTES = 1_048_576
 _MAX_ERROR_CHARS = 500
 _SAFE_ENV_KEYS = ("LANG", "LC_ALL")
+
+
+def _kill_process_tree(proc: subprocess.Popen[bytes]) -> None:
+    if os.name == "posix":
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+            return
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
 
 
 def validate_argv(argv: Any) -> list[str]:
@@ -52,10 +66,7 @@ def _read_bounded(
         total += len(chunk)
         if total > limit:
             overflow[0] = True
-            try:
-                proc.kill()
-            except OSError:
-                pass
+            _kill_process_tree(proc)
             break
         chunks.append(chunk)
     out.append(b"".join(chunks))
@@ -149,8 +160,10 @@ class ExecutionSandbox:
                 [executable, *validated[1:]],
                 cwd=safe_cwd,
                 env=self._safe_env(),
+                stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
+                start_new_session=(os.name == "posix"),
                 shell=False,
             )
         except OSError as exc:
@@ -164,26 +177,34 @@ class ExecutionSandbox:
         t_out = threading.Thread(
             target=_read_bounded,
             args=(proc.stdout, self._max_output_bytes, stdout_buf, stdout_overflow, proc),
+            daemon=True,
         )
         t_err = threading.Thread(
             target=_read_bounded,
             args=(proc.stderr, self._max_output_bytes, stderr_buf, stderr_overflow, proc),
+            daemon=True,
         )
         t_out.start()
         t_err.start()
         try:
             proc.wait(timeout=self._timeout_seconds)
         except subprocess.TimeoutExpired as exc:
-            proc.kill()
+            _kill_process_tree(proc)
             proc.wait()
-            t_out.join(timeout=1.0)
-            t_err.join(timeout=1.0)
             raise SandboxError("sandboxed command timed out") from exc
         finally:
             t_out.join(timeout=1.0)
             t_err.join(timeout=1.0)
-            proc.stdout.close()
-            proc.stderr.close()
+            if not t_out.is_alive():
+                try:
+                    proc.stdout.close()
+                except (OSError, ValueError):
+                    pass
+            if not t_err.is_alive():
+                try:
+                    proc.stderr.close()
+                except (OSError, ValueError):
+                    pass
 
         if stdout_overflow[0] or stderr_overflow[0]:
             raise SandboxError("sandboxed command output exceeded limit")

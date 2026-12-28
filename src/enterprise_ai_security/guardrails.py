@@ -22,7 +22,7 @@ SECRET_PATTERNS = (
     re.compile(r"AKIA[0-9A-Z]{16}"),
     re.compile(r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----"),
     re.compile(
-        r"""(?i)(?:["']?[A-Z0-9_-]*(?:api[_-]?key|secret(?:[_-]?[a-z0-9]+)*|password|passwd|(?:access|auth|refresh|api|client|private)[_-]?token|private[_-]?key)["']?)\s*[:=]\s*(?:"[^"]*"|'[^']*'|\S+)"""
+        r"""(?i)(?:["']?(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{0,64}(?:api[_-]?key|secret[A-Za-z0-9_-]{0,64}|password|passwd|(?:access|auth|refresh|api|client|private)[_-]?token|private[_-]?key)["']?)\s*[:=]\s*(?:"[^"]*"|'[^']*'|\S+)"""
     ),
     re.compile(r"(?i)\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp|https?)://[^\s:@/]+:[^\s@/]+@[^\s/]+"),
     re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._\-]{16,}"),

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import threading
@@ -81,6 +82,24 @@ def _args_hash(arguments: dict[str, Any]) -> str:
     except (TypeError, ValueError) as exc:
         raise PolicyDeniedError("tool arguments must be strictly JSON-serializable") from exc
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _snapshot_call(call: ToolCall) -> ToolCall:
+    if not isinstance(call, ToolCall) or not isinstance(call.name, str) or not call.name.strip():
+        raise PolicyDeniedError("tool call must be a valid ToolCall")
+    if not isinstance(call.arguments, dict) or any(not isinstance(k, str) for k in call.arguments):
+        raise PolicyDeniedError("tool arguments must be a mapping with string keys")
+    _ensure_strict_json_keys(call.arguments, set())
+    try:
+        copied = copy.deepcopy(call.arguments)
+    except Exception as exc:
+        raise PolicyDeniedError("tool arguments could not be safely snapshotted") from exc
+    return ToolCall(
+        name=call.name,
+        arguments=copied,
+        amount_cents=call.amount_cents,
+        resource_id=call.resource_id,
+    )
 
 
 class ControlPlane:
@@ -184,11 +203,10 @@ class ControlPlane:
                 raise PolicyDeniedError("self-approval is denied")
             if "approvals:grant" not in approver_claims.scopes:
                 raise ScopeViolationError("approver token requires approvals:grant scope")
-            tool_policy = self.policy.tool_policy(call.name)
-            if tool_policy.admin:
-                raise PolicyDeniedError("administrative tools cannot be approved for agent sessions")
-            amount = bound_amount_cents(call.amount_cents, call.arguments)
-            args_digest = _args_hash(call.arguments)
+            snapshot = _snapshot_call(call)
+            self.policy.evaluate_tool(claims, snapshot)
+            amount = bound_amount_cents(snapshot.amount_cents, snapshot.arguments)
+            args_digest = _args_hash(snapshot.arguments)
             now = self.issuer.now()
             with self._approval_lock:
                 self._prune_expired_approvals_locked(now)
@@ -196,7 +214,7 @@ class ControlPlane:
                     raise PolicyDeniedError("approval_id already exists")
                 self._approvals[approval_id] = ApprovalRecord(
                     approval_id=approval_id,
-                    tool=call.name,
+                    tool=snapshot.name,
                     actor=claims.agent_id,
                     subject=claims.subject,
                     tenant_id=claims.tenant_id,
@@ -215,7 +233,7 @@ class ControlPlane:
             decision="allow",
             details={
                 "approval_id": approval_id,
-                "tool": call.name,
+                "tool": snapshot.name,
                 "amount_cents": amount,
                 "approver": approver_claims.subject,
             },
@@ -272,9 +290,10 @@ class ControlPlane:
         require_handler: bool = False,
         consume_approval: bool = False,
         acquire_probe: bool = False,
-    ) -> tuple[Decision, SessionClaims | None, ToolHandler | None, SecurityError | None]:
+    ) -> tuple[Decision, SessionClaims | None, ToolHandler | None, SecurityError | None, dict[str, Any] | None]:
         claims: SessionClaims | None = None
         probe_acquired = False
+        action_name = call.name if isinstance(call, ToolCall) and isinstance(call.name, str) and call.name else "tool"
         try:
             if acquire_probe:
                 self.breaker.before_call()
@@ -282,24 +301,27 @@ class ControlPlane:
             else:
                 self.breaker.check()
             claims = self.issuer.verify(token)
-            policy = self.policy.evaluate_tool(claims, call)
-            amount = bound_amount_cents(call.amount_cents, call.arguments)
+            snapshot = _snapshot_call(call)
+            action_name = snapshot.name
+            policy = self.policy.evaluate_tool(claims, snapshot)
+            amount = bound_amount_cents(snapshot.amount_cents, snapshot.arguments)
             needs_approval = self.policy.requires_approval(policy, amount)
             handler: ToolHandler | None = None
             if require_handler:
                 with self._tools_lock:
-                    handler = self._tools.get(call.name)
+                    handler = self._tools.get(snapshot.name)
                 if handler is None:
-                    raise PolicyDeniedError(f"tool {call.name} has no registered handler")
+                    raise PolicyDeniedError(f"tool {snapshot.name} has no registered handler")
             if needs_approval:
                 with self._approval_lock:
-                    record = self._approval_matches_locked(approval_id, claims, call, amount)
+                    record = self._approval_matches_locked(approval_id, claims, snapshot, amount)
                     if record is None:
                         if probe_acquired:
                             self.breaker.release_probe()
+                            probe_acquired = False
                         event = self._audit(
                             claims=claims,
-                            action=call.name,
+                            action=snapshot.name,
                             decision="ask",
                             details={"amount_cents": amount},
                         )
@@ -314,28 +336,34 @@ class ControlPlane:
                             claims,
                             None,
                             None,
+                            None,
                         )
                     if consume_approval:
                         record.used = True
             event = self._audit(
                 claims=claims,
-                action=call.name,
+                action=snapshot.name,
                 decision="allow",
-                details={"arguments": sorted(call.arguments)},
+                details={"arguments": sorted(snapshot.arguments)},
             )
             return (
                 Decision(disposition="allow", code="ALLOW", reason="policy allowed", audit_id=event.event_id),
                 claims,
                 handler,
                 None,
+                snapshot.arguments,
             )
         except SecurityError as exc:
             if probe_acquired:
                 self.breaker.release_probe()
-            return self._deny(claims=claims, action=call.name, error=exc), claims, None, exc
+            return self._deny(claims=claims, action=action_name, error=exc), claims, None, exc, None
+        except Exception:
+            if probe_acquired:
+                self.breaker.release_probe()
+            raise
 
     def authorize_tool(self, token: str, call: ToolCall, *, approval_id: str | None = None) -> Decision:
-        decision, _claims, _handler, _error = self._authorize_tool_internal(
+        decision, _claims, _handler, _error, _args = self._authorize_tool_internal(
             token,
             call,
             approval_id=approval_id,
@@ -352,7 +380,7 @@ class ControlPlane:
         *,
         approval_id: str | None = None,
     ) -> tuple[Decision, Any]:
-        decision, claims, handler, denied_error = self._authorize_tool_internal(
+        decision, claims, handler, denied_error, safe_arguments = self._authorize_tool_internal(
             token,
             call,
             approval_id=approval_id,
@@ -366,9 +394,9 @@ class ControlPlane:
             if denied_error is not None:
                 raise denied_error
             raise PolicyDeniedError(decision.reason, code=decision.code)
-        assert claims is not None and handler is not None
+        assert claims is not None and handler is not None and safe_arguments is not None
         try:
-            result = handler(claims, call.arguments)
+            result = handler(claims, safe_arguments)
         except Exception:
             self.breaker.record_failure()
             self._audit(
@@ -400,6 +428,14 @@ class ControlPlane:
         try:
             self.breaker.check()
             claims = self.issuer.verify(token)
+            if self.policy.bundle.autonomy_level <= 0:
+                raise PolicyDeniedError("autonomy level 0 denies tool execution")
+            tool_policy = self.policy.tool_policy(tool_name)
+            if tool_policy.admin:
+                raise PolicyDeniedError("administrative tools are unavailable to agent sessions")
+            missing = tool_policy.scopes - claims.scopes
+            if missing:
+                raise ScopeViolationError(f"missing scopes: {sorted(missing)}")
             validated_argv = validate_argv(argv)
             resolved_cwd = self.sandbox.validate_cwd(cwd)
         except SecurityError as exc:
@@ -409,7 +445,7 @@ class ControlPlane:
         if resolved_cwd is not None:
             arguments["cwd"] = str(resolved_cwd)
         call = ToolCall(name=tool_name, arguments=arguments)
-        decision, claims, _handler, denied_error = self._authorize_tool_internal(
+        decision, claims, _handler, denied_error, _args = self._authorize_tool_internal(
             token,
             call,
             approval_id=approval_id,

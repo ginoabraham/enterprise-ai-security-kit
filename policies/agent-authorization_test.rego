@@ -208,3 +208,35 @@ test_allow_above_approval_threshold_with_approval if {
     "session": {"tenant_id": "tenant-a", "scopes": ["records:write_limited"], "max_amount_cents": 50000},
   }
 }
+
+test_deny_nested_float_cents if {
+  not allow with input as {
+    "token": {"valid": true},
+    "kill_switch": false,
+    "resource": {"tenant_id": "tenant-a"},
+    "tool": {
+      "admin": false,
+      "scopes": ["records:write_limited"],
+      "allowed_arguments": ["record_id", "items"],
+      "arguments": {"record_id": "REC-1", "items": [{"line_cents": 10.5}]},
+      "amount_cents": null,
+      "max_amount_cents": null,
+    },
+    "session": {"tenant_id": "tenant-a", "scopes": ["records:write_limited"], "max_amount_cents": 1000},
+  }
+}
+
+test_deny_blank_scope_string if {
+  not allow with input as {
+    "token": {"valid": true},
+    "kill_switch": false,
+    "resource": {"tenant_id": "tenant-a"},
+    "tool": {
+      "admin": false,
+      "scopes": ["   "],
+      "amount_cents": null,
+      "max_amount_cents": null,
+    },
+    "session": {"tenant_id": "tenant-a", "scopes": ["   "], "max_amount_cents": 1000},
+  }
+}

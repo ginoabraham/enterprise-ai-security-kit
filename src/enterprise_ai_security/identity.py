@@ -246,6 +246,8 @@ class TokenIssuer:
         )
 
     def revoke(self, token: str) -> None:
+        if not isinstance(token, str) or not token:
+            return
         try:
             payload = jwt.decode(
                 token,

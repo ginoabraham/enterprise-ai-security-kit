@@ -98,6 +98,22 @@ def check_policies(root: Path) -> list[str]:
             loader(path)
         except (SecurityError, OSError, yaml.YAMLError) as exc:
             errors.append(f"{rel}: invalid policy ({exc})")
+    for rel in (
+        "policies/autonomy-levels.yaml",
+        "governance/control-matrix.yaml",
+        "governance/risk-register.yaml",
+        "runtime/model-gateway/agentgateway.yaml",
+    ):
+        path = root / rel
+        if not path.is_file():
+            continue
+        try:
+            loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except (OSError, yaml.YAMLError) as exc:
+            errors.append(f"{rel}: invalid YAML ({exc})")
+            continue
+        if not isinstance(loaded, dict):
+            errors.append(f"{rel}: expected a YAML mapping")
     return errors
 
 

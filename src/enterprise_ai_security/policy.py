@@ -178,6 +178,10 @@ class PolicyEngine:
         return policy
 
     def evaluate_tool(self, claims: SessionClaims, call: ToolCall) -> ToolPolicy:
+        if not isinstance(call, ToolCall) or not isinstance(call.name, str) or not call.name.strip():
+            raise PolicyDeniedError("tool call must be a valid ToolCall")
+        if not isinstance(call.arguments, dict) or any(not isinstance(k, str) for k in call.arguments):
+            raise PolicyDeniedError("tool arguments must be a mapping with string keys")
         if self.bundle.autonomy_level <= 0:
             raise PolicyDeniedError("autonomy level 0 denies tool execution")
         policy = self.tool_policy(call.name)

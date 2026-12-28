@@ -652,3 +652,73 @@ def test_release_gate_policy_validation_and_discover_architecture_in_dotdir(tmp_
     assert "app.py" in inv["models"]
     assert all("node_modules" not in p for p in inv["models"])
     shutil.rmtree(dot_repo.parent)
+
+
+def test_round2_redos_half_open_wedge_snapshot_approve_and_sandbox(tmp_path: Path, issuer: TokenIssuer) -> None:
+    import time
+
+    from enterprise_ai_security.circuit_breaker import CircuitBreaker
+    from enterprise_ai_security.exceptions import AmountExceedsLimitError
+    from enterprise_ai_security.guardrails import inspect_output
+
+    # 1. ReDoS immunity: long non-matching secret-prefixed string finishes in linear time.
+    t0 = time.perf_counter()
+    inspect_output("secret" + "a" * 50_000 + "!")
+    inspect_output("a" * 50_000 + "!")
+    assert (time.perf_counter() - t0) < 0.5
+
+    # 2. Malformed ToolCall during half-open probe fails closed and never wedges breaker.
+    clock_val = [100.0]
+    breaker = CircuitBreaker(failure_threshold=1, reset_seconds=5, clock=lambda: clock_val[0])
+    plane = ControlPlane(policy_path=POLICY, issuer=issuer, breaker=breaker)
+    plane.register_tool("get_record", lambda _c, args: args.update({"mutated": True}) or args)
+    tok = _issue(issuer, scopes=["records:read", "records:write_limited"], max_amount_cents=50000, run_id="r-r2")
+
+    breaker.record_failure()
+    clock_val[0] += 5.0
+    with pytest.raises(PolicyDeniedError):
+        plane.invoke_tool(tok, ToolCall(name="get_record", arguments=None))  # type: ignore[arg-type]
+    # Next valid call must succeed (probe was released, not wedged).
+    original_args = {"record_id": "REC-SNAP"}
+    decision, result = plane.invoke_tool(tok, ToolCall(name="get_record", arguments=original_args))
+    assert decision.allowed
+    assert result["mutated"] is True
+    assert "mutated" not in original_args
+
+    # 3. approve() rejects over-limit amounts and unexpected arguments up front.
+    approver = _issue(issuer, subject="rev-r2", agent_id="rev-ui-r2", scopes=["approvals:grant"], run_id="r-app-r2")
+    over_limit = ToolCall(name="post_action", arguments={"record_id": "1", "amount_cents": 999999}, amount_cents=999999)
+    with pytest.raises(AmountExceedsLimitError):
+        plane.approve("app-over", token=tok, approver_token=approver, call=over_limit)
+    extra_arg = ToolCall(
+        name="post_action",
+        arguments={"record_id": "1", "amount_cents": 20000, "unexpected": "x"},
+        amount_cents=20000,
+    )
+    with pytest.raises(PolicyDeniedError):
+        plane.approve("app-extra", token=tok, approver_token=approver, call=extra_arg)
+
+    # 4. run_command enforces scope BEFORE cwd validation (no filesystem probing for low-priv tokens).
+    exe = str(Path(sys.executable).resolve())
+    cmd_policy = tmp_path / "tool-allowlist.yaml"
+    cmd_policy.write_text(
+        "default_action: deny\nautonomy_level: 2\ntools:\n"
+        "  - name: run_command\n    scopes: [exec:sandbox]\n    allowed_arguments: [argv, cwd]\n",
+        encoding="utf-8",
+    )
+    allowed_dir = tmp_path / "allowed"
+    allowed_dir.mkdir()
+    cmd_plane = ControlPlane(
+        policy_path=cmd_policy,
+        issuer=issuer,
+        sandbox=ExecutionSandbox(frozenset({exe}), allowed_cwds=frozenset({allowed_dir}), timeout_seconds=2),
+    )
+    low_tok = _issue(issuer, scopes=["records:read"], max_amount_cents=0, run_id="r-low")
+    with pytest.raises(ScopeViolationError):
+        cmd_plane.run_command(low_tok, [exe, "-c", "print(1)"], cwd=tmp_path)
+
+    # 5. Sandbox attaches DEVNULL stdin (does not hang reading stdin) and enforces timeout.
+    exec_tok = _issue(issuer, scopes=["exec:sandbox"], max_amount_cents=0, run_id="r-exec")
+    assert cmd_plane.run_command(exec_tok, [exe, "-c", "import sys; print(repr(sys.stdin.read()))"]).strip() == "''"
+    with pytest.raises(SandboxError, match="timed out"):
+        cmd_plane.run_command(exec_tok, [exe, "-c", "import time; time.sleep(5)"])
