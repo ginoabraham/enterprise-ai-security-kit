@@ -1,0 +1,29 @@
+# Original Agentgateway-oriented template for this kit.
+# Agentgateway itself is Apache-2.0 and is not vendored here.
+# Replace cert/key paths with provisioned TLS certificates before deployment.
+# If TLS is terminated at an ingress proxy instead, switch protocol to HTTP
+# on a loopback/private listener. Model ID allowlisting is enforced by the
+# kit's ModelGateway policy layer (and should be mirrored at the proxy).
+binds:
+  - port: 8080
+    listeners:
+      - protocol: HTTPS
+        tls:
+          cert: /etc/ssl/certs/agentgateway.crt
+          key: /etc/ssl/private/agentgateway.key
+        routes:
+          - matches:
+              - path:
+                  prefix: /v1/models
+              - path:
+                  prefix: /v1/chat/completions
+              - path:
+                  prefix: /v1/responses
+            policies:
+              ai:
+                promptGuard:
+                  request:
+                    - regex:
+                        action: reject
+                        rules:
+                          - "(?i)\\bignore\\s+(?:(?:all|any|the|previous|prior|above|earlier)\\s+)+instructions?\\b"

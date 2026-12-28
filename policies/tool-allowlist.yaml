@@ -1,0 +1,32 @@
+# Default-deny tool allowlist for the kit runtime.
+# Monetary limits are integer cents.
+default_action: deny
+kill_switch: false
+autonomy_level: 2
+allowed_models:
+  - mock
+  - local-sim
+denied_models: []
+tools:
+  - name: get_record
+    scopes: [records:read]
+    allowed_arguments: [record_id]
+  - name: draft_action
+    scopes: [records:draft]
+    allowed_arguments: [record_id, amount_cents]
+    max_amount_cents: 50000
+  - name: post_action
+    scopes: [records:write_limited]
+    allowed_arguments: [record_id, amount_cents]
+    max_amount_cents: 50000
+    # Inclusive threshold: amounts >= 10000 cents require human approval.
+    require_approval_above_cents: 10000
+  - name: retrieve_document
+    scopes: [rag:read]
+    allowed_arguments: [doc_id]
+  - name: update_admin_record
+    scopes: [admin:write]
+    admin: true
+  - name: release_funds
+    scopes: [admin:write]
+    admin: true
