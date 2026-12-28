@@ -2,8 +2,8 @@
 
 This repository is the generic enterprise AI security kit. It is
 framework-independent and skill-first. Use it with any agent stack:
-MCP servers, LangGraph, OpenAI Agents, Microsoft Agent Framework,
-CrewAI, or a custom runtime.
+MCP servers, LangGraph, OpenAI Agents, Claude SDK, Microsoft Agent
+Framework, CrewAI, or a custom runtime.
 
 The kit combines design-time skills with independent runtime
 enforcement. It does not vendor upstream projects. Optional adapters
@@ -31,7 +31,7 @@ plane on the execution path.
 - Default-deny policies, including an OPA Rego policy
 - Security tests for injection, leakage, privilege escalation, unauthorized tools, cross-tenant access, and delegation
 - Governance files: risk register, control matrix, production readiness, incident response
-- Examples for LangGraph, OpenAI Agents, Microsoft Agent Framework, CrewAI, and MCP servers
+- Examples for LangGraph, OpenAI Agents, Claude SDK, Microsoft Agent Framework, CrewAI, and MCP servers
 
 ## Licensing
 
