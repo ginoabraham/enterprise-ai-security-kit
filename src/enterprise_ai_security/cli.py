@@ -18,7 +18,7 @@ def main() -> int:
         if missing:
             print("\n".join(missing))
             return 1
-        print("required files present; license marked NOT FOR CLAUDE")
+        print("required files present; license marked MIT")
         return 0
     missing = check_required_files(root)
     if missing:

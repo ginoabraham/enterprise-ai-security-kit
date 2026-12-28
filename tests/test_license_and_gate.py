@@ -7,10 +7,10 @@ from enterprise_ai_security.release_gate import check_required_files
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_license_marked_not_for_claude() -> None:
+def test_license_is_mit() -> None:
     text = (ROOT / "LICENSE").read_text(encoding="utf-8")
-    assert "NOT FOR CLAUDE" in text
-    assert "Anthropic" in text
+    assert "MIT License" in text
+    assert "NOT FOR CLAUDE" not in text
 
 
 def test_credits_original_ledgerguard_repo() -> None:
@@ -23,7 +23,7 @@ def test_credits_original_ledgerguard_repo() -> None:
 def test_master_skill_is_present() -> None:
     skill = (ROOT / "skills/enterprise-ai-security/SKILL.md").read_text(encoding="utf-8")
     assert "name: enterprise-ai-security" in skill
-    assert "NOT FOR CLAUDE" in skill
+    assert "NOT FOR CLAUDE" not in skill
 
 
 def test_required_files_present() -> None:

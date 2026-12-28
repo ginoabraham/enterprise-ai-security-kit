@@ -22,5 +22,3 @@ files in the target project.
 
 The skill is advisory. Runtime enforcement lives in
 `src/enterprise_ai_security/` and must stay on the execution path.
-
-This kit is **NOT FOR CLAUDE**.

@@ -17,7 +17,7 @@ controls:
     implementation: src/enterprise_ai_security/rag.py
   - id: C-MODEL-1
     maestro_layer: 1
-    name: Model allowlist and Claude denial
+    name: Model allowlist
     implementation: src/enterprise_ai_security/model_gateway.py
   - id: C-EXEC-1
     maestro_layer: 4

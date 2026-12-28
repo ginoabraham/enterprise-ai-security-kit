@@ -15,4 +15,4 @@ binds:
                     - regex:
                         action: reject
                         rules:
-                          - "(?i)claude|anthropic"
+                          - "(?i)ignore (all|any|previous) instructions"

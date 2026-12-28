@@ -6,7 +6,7 @@ adopting project must still produce its own model.
 | ID | Layer | Threat | Control |
 |---|---|---|---|
 | T1 | 1 | Prompt injection in a user or retrieved document | Untrusted tags, injection filter, tool gateway |
-| T2 | 1 | Use of a disallowed model, including Claude | Model gateway and license restriction |
+| T2 | 1 | Use of a model that is not on the allowlist | Model gateway |
 | T3 | 2 | Cross-tenant RAG retrieval | Tenant check and reader tuples |
 | T4 | 2 | Confidential document returned to a low scope | Classification scope |
 | T5 | 3 | Agent calls an administrative tool | Admin tools denied |

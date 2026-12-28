@@ -12,8 +12,8 @@ risks:
     treatment: Secure RAG tenant and reader checks
     residual: Source-system permissions must stay aligned with tuples
   - id: R3
-    title: Kit used with Claude despite the license restriction
+    title: Agent calls a model that is not on the allowlist
     likelihood: medium
     impact: medium
-    treatment: License marking and model gateway denial
-    residual: License enforcement is contractual; the gateway blocks known identifiers
+    treatment: Model gateway allowlist
+    residual: Operators must keep the allowlist aligned with approved providers

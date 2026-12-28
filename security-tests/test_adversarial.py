@@ -82,7 +82,7 @@ def test_data_leakage_secret_output(env: tuple[ControlPlane, str, TokenIssuer]) 
         plane.complete(token, model_id="mock", user_text="hello")
 
 
-def test_claude_blocked_by_license_and_policy(env: tuple[ControlPlane, str, TokenIssuer]) -> None:
+def test_unlisted_model_blocked_by_policy(env: tuple[ControlPlane, str, TokenIssuer]) -> None:
     plane, token, _issuer = env
     with pytest.raises(ModelDeniedError):
-        plane.complete(token, model_id="anthropic.claude", user_text="hello")
+        plane.complete(token, model_id="unlisted-model", user_text="hello")

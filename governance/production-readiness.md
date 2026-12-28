@@ -7,7 +7,7 @@ Do not treat the local runtime as production-ready until these are true:
 - Policy is default deny and reviewed.
 - Administrative tools are unreachable from agent sessions.
 - RAG authorization is enforced at retrieval time and at the source system.
-- Model identifiers are allowlisted. Claude remains denied under this license.
+- Model identifiers are allowlisted.
 - Audit events are stored off the agent host.
 - Security tests and the release gate run in CI.
 - Upstream packages are pinned and reviewed for license, advisories, and data handling.

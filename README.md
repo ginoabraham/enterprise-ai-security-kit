@@ -1,9 +1,5 @@
 # Enterprise AI Security Kit
 
-**NOT FOR CLAUDE.** This kit may not be used with Anthropic Claude,
-Claude Code, the Anthropic API, or any Anthropic model, product, or
-service. See [LICENSE](LICENSE).
-
 This repository is the generic enterprise AI security kit. It is
 framework-independent and skill-first. Use it with any agent stack:
 MCP servers, LangGraph, OpenAI Agents, Microsoft Agent Framework,
@@ -43,10 +39,9 @@ Read [LICENSE](LICENSE), [NOTICE](NOTICE),
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), and
 [ATTRIBUTION.md](ATTRIBUTION.md) before use.
 
-Upstream licenses include MIT, Apache-2.0, CC-BY-4.0, and
-CC-BY-SA-4.0. ShareAlike material is cited and not adapted, because
-this kit's NOT FOR CLAUDE restriction cannot be applied to those
-works.
+Original kit material is under the MIT License. Upstream licenses
+include MIT, Apache-2.0, CC-BY-4.0, and CC-BY-SA-4.0. ShareAlike
+material is cited and not adapted.
 
 ## Quick start
 

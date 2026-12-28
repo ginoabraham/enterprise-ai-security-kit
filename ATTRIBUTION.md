@@ -23,7 +23,7 @@ when an operator installs it. Each project keeps its own license.
 | [Microsoft Agent Governance Toolkit](https://github.com/microsoft/agent-governance-toolkit) | Runtime governance wrapper pattern | MIT |
 | [Agent Control Specification](https://github.com/responsibleai/agent-control-spec) | Deterministic policy decision runtime used by AGT | MIT |
 | [CSA MAESTRO Threat Analyzer](https://github.com/CloudSecurityAlliance/MAESTRO) | Seven-layer threat modeling | README states MIT, Copyright (c) 2024 Distributed Apps. The GitHub tree has no LICENSE file. This kit cites the framework and copies no analyzer source. |
-| [MAESTRO Threat Modeling Playbook](https://github.com/agentic-threat-modeling/MAESTRO) | Structured MAESTRO assessment | CC-BY-SA-4.0. Cited only. Not adapted, because ShareAlike forbids the kit's additional NOT FOR CLAUDE restriction. |
+| [MAESTRO Threat Modeling Playbook](https://github.com/agentic-threat-modeling/MAESTRO) | Structured MAESTRO assessment | CC-BY-SA-4.0. Cited only. Not adapted. |
 | [GenAI Security Advisor](https://github.com/GenAI-Security-Project/GenAI-Security-Advisor) | OWASP GenAI skill reference | Apache-2.0 |
 | [SecuritySkills](https://github.com/UnitOneAI/SecuritySkills) | Community security skills | MIT |
 | [GATE](https://github.com/deterministic-agents/gate) | Enterprise agent control framework | Code MIT. Documentation CC-BY-4.0, Andrew Stevens. |

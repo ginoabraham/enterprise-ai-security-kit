@@ -1,9 +1,9 @@
 [project]
 name = "enterprise-ai-security"
 version = "0.1.0"
-description = "Generic enterprise AI security kit with skills. NOT FOR CLAUDE."
+description = "Generic enterprise AI security kit with skills."
 readme = "README.md"
-license = { text = "LicenseRef-Not-For-Claude" }
+license = { text = "MIT" }
 requires-python = ">=3.11"
 dependencies = [
     "pyyaml>=6.0",

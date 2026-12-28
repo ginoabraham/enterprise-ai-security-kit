@@ -5,8 +5,8 @@ integrates with the projects below by configuration, optional import,
 or citation. No upstream source tree is vendored in this repository.
 
 If an operator installs an upstream package, that package remains
-under its own license. The kit's NOT FOR CLAUDE license does not
-relicense those packages.
+under its own license. The kit's MIT license does not relicense
+those packages.
 
 ## Runtime and policy
 

@@ -6,7 +6,7 @@ the CSA paper or the CC-BY-SA MAESTRO playbook.
 
 | Layer | Name | What to inventory | Typical controls in this kit |
 |---|---|---|---|
-| 1 | Foundation models | Model IDs, providers, hosting | Model gateway, guardrails, denied Claude identifiers |
+| 1 | Foundation models | Model IDs, providers, hosting | Model gateway, guardrails, model allowlist |
 | 2 | Data operations | Stores, RAG indexes, classifications | Secure RAG, tenant isolation, classification policy |
 | 3 | Agent frameworks | Planners, tool loops, memory | `govern()` wrapper, default-deny tool policy |
 | 4 | Deployment infrastructure | Runtime, sandbox, cluster | Execution sandbox, kill switch, circuit breaker |

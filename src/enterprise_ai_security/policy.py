@@ -121,8 +121,6 @@ class PolicyEngine:
 
     def model_allowed(self, model_id: str) -> bool:
         lowered = model_id.lower()
-        if any(marker in lowered for marker in ("claude", "anthropic")):
-            return False
         if any(marker in lowered for marker in self.bundle.denied_models):
             return False
         if not self.bundle.allowed_models or lowered not in self.bundle.allowed_models:

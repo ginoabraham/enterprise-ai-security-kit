@@ -7,7 +7,7 @@ AISVS requirement wording.
 For each item record pass, fail, or not applicable, plus evidence.
 
 1. Model providers and model IDs are inventoried.
-2. Claude and Anthropic identifiers are denied by this kit's license and gateway.
+2. Model identifiers that are not on the allowlist are denied by the gateway.
 3. Prompts separate trusted instructions from untrusted documents.
 4. Tool calls are authenticated and authorized outside the model.
 5. Administrative actions are unavailable to agent sessions.

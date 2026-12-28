@@ -4,8 +4,7 @@ description: >
   Structured security engineering workflow for enterprise AI systems.
   Discover architecture, classify risk, threat-model with MAESTRO,
   implement runtime controls, verify, and produce audit evidence.
-  NOT FOR CLAUDE.
-license: LicenseRef-Not-For-Claude
+license: MIT
 ---
 
 # Enterprise AI Security
@@ -16,9 +15,6 @@ MCP server, RAG pipeline, or model gateway.
 This skill is advisory. Runtime enforcement lives in
 `src/enterprise_ai_security/` and must stay on the execution path.
 A skill cannot guarantee that a model follows instructions.
-
-This kit is **NOT FOR CLAUDE**. Do not apply this skill to a
-Claude-backed system.
 
 This skill belongs to the generic kit:
 https://github.com/ginoabraham/enterprise-ai-security-kit
@@ -90,7 +86,7 @@ Output: `evidence/security-evidence.md`
 - Deny unknown tools.
 - Keep amount limits in integer cents.
 - Treat retrieved and uploaded content as untrusted data.
-- Deny Claude and Anthropic model identifiers.
+- Deny model identifiers that are not on the allowlist.
 - Delegation must not escalate scopes or amount limits.
 - Retrieval must enforce tenant and document permissions.
 

@@ -25,8 +25,8 @@ REQUIRED_PATHS = (
 def check_required_files(root: Path) -> list[str]:
     missing = [path for path in REQUIRED_PATHS if not (root / path).exists()]
     license_text = (root / "LICENSE").read_text(encoding="utf-8") if (root / "LICENSE").exists() else ""
-    if "NOT FOR CLAUDE" not in license_text:
-        missing.append("LICENSE missing NOT FOR CLAUDE marking")
+    if "MIT License" not in license_text:
+        missing.append("LICENSE missing MIT License marking")
     return missing
 
 

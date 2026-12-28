@@ -6,9 +6,7 @@ autonomy_level: 2
 allowed_models:
   - mock
   - local-sim
-denied_models:
-  - claude
-  - anthropic
+denied_models: []
 tools:
   - name: get_record
     scopes: [records:read]

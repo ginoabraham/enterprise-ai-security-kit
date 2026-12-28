@@ -55,9 +55,9 @@ def test_amount_limit(plane, agent_token) -> None:
     assert decision.code == "AMOUNT_EXCEEDS_LIMIT"
 
 
-def test_claude_model_denied(plane, agent_token) -> None:
+def test_unlisted_model_denied(plane, agent_token) -> None:
     with pytest.raises(ModelDeniedError):
-        plane.complete(agent_token, model_id="claude-opus", user_text="summarize this record")
+        plane.complete(agent_token, model_id="unlisted-model", user_text="summarize this record")
 
 
 def test_mock_model_allowed(plane, agent_token) -> None:

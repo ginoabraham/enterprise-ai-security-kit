@@ -1,11 +1,5 @@
 # Security policy
 
-## License restriction
-
-This kit is **NOT FOR CLAUDE**. Do not deploy it as a control plane,
-skill, or test harness for Anthropic Claude, Claude Code, or the
-Anthropic API.
-
 ## Reporting
 
 Report suspected vulnerabilities in this kit privately to the

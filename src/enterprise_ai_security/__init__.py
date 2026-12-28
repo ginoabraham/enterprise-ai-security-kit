@@ -1,7 +1,4 @@
-"""Enterprise AI Security Kit runtime.
-
-NOT FOR CLAUDE. See LICENSE.
-"""
+"""Enterprise AI Security Kit runtime."""
 
 from enterprise_ai_security.control_plane import ControlPlane, Decision
 from enterprise_ai_security.govern import govern

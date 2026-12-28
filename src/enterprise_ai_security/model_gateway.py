@@ -1,4 +1,4 @@
-"""Model gateway. Claude and Anthropic identifiers are denied by license and policy."""
+"""Model gateway. Model identifiers must be on the policy allowlist."""
 
 from __future__ import annotations
 

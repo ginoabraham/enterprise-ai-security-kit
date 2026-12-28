@@ -18,8 +18,8 @@ jobs:
           python-version: "3.12"
       - name: Install kit
         run: python -m pip install -e ".[dev]"
-      - name: Confirm NOT FOR CLAUDE license marking
-        run: grep -q "NOT FOR CLAUDE" LICENSE
+      - name: Confirm MIT license marking
+        run: grep -q "MIT License" LICENSE
       - name: Lint and typecheck
         run: |
           python -m ruff check src tests security-tests skills
