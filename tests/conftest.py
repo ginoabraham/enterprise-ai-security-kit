@@ -69,3 +69,16 @@ def agent_token(issuer: TokenIssuer) -> str:
         spiffe_id="spiffe://example.local/ns/agents/sa/agent-a",
         run_id="run-1",
     )
+
+
+@pytest.fixture
+def approver_token(issuer: TokenIssuer) -> str:
+    return issuer.issue(
+        subject="reviewer-a",
+        agent_id="approval-ui",
+        tenant_id="tenant-a",
+        scopes=["approvals:grant"],
+        max_amount_cents=0,
+        spiffe_id="spiffe://example.local/ns/approvers/sa/reviewer-a",
+        run_id="approval-run-1",
+    )

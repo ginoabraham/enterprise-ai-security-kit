@@ -1,3 +1,6 @@
+# Valid levels enforced by policy.load_policy() are 0..3; higher levels fail closed.
+# At level 3 ("admin_only"), non-admin tools run without approval holds and
+# admin: true tools remain denied to agent sessions.
 levels:
   0:
     name: assistive

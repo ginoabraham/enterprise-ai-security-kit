@@ -39,6 +39,19 @@ class CircuitBreaker:
             self._half_open = False
             self._probe_in_flight = False
 
+    def check(self) -> None:
+        with self._lock:
+            if self._killed:
+                raise KillSwitchError("kill switch is engaged")
+            if self._open:
+                if self._half_open:
+                    if self._probe_in_flight:
+                        raise KillSwitchError("circuit breaker probe already in flight")
+                    return
+                if self._clock() - self._opened_at >= self._reset_seconds:
+                    return
+                raise KillSwitchError("circuit breaker is open")
+
     def before_call(self) -> None:
         with self._lock:
             if self._killed:
@@ -54,6 +67,11 @@ class CircuitBreaker:
                     self._probe_in_flight = True
                     return
                 raise KillSwitchError("circuit breaker is open")
+
+    def release_probe(self) -> None:
+        with self._lock:
+            if self._half_open and self._probe_in_flight:
+                self._probe_in_flight = False
 
     def record_success(self) -> None:
         with self._lock:

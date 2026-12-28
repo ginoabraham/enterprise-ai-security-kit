@@ -51,6 +51,63 @@ def _as_str_list(value: Any, field_name: str) -> list[str]:
     return value
 
 
+ALLOWED_AUTONOMY_LEVELS = frozenset({0, 1, 2, 3})
+
+
+@dataclass(frozen=True)
+class ApprovalPolicy:
+    required_when_amount_at_or_above: int | None = None
+    require_for_admin: bool = True
+    require_for_ask: bool = True
+    timeout_seconds: int = 86400
+    on_timeout: str = "deny"
+
+
+def load_approval_policy(path: Path, *, fallback_timeout_seconds: int = 86400) -> ApprovalPolicy:
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise PolicyDeniedError("human approval policy must be a mapping")
+    section = raw.get("human_approval")
+    if not isinstance(section, dict):
+        raise PolicyDeniedError("human_approval section must be a mapping")
+    timeout = section.get("timeout_seconds", fallback_timeout_seconds)
+    if isinstance(timeout, bool) or not isinstance(timeout, int) or timeout <= 0:
+        raise PolicyDeniedError("human_approval.timeout_seconds must be a positive integer")
+    on_timeout = section.get("on_timeout", "deny")
+    if on_timeout != "deny":
+        raise PolicyDeniedError("human_approval.on_timeout must be deny")
+    required_when = section.get("required_when", [])
+    if not isinstance(required_when, list):
+        raise PolicyDeniedError("human_approval.required_when must be a list")
+    threshold: int | None = None
+    require_for_admin = True
+    require_for_ask = True
+    for entry in required_when:
+        if not isinstance(entry, dict) or len(entry) != 1:
+            raise PolicyDeniedError("each human_approval.required_when rule must be a single-key mapping")
+        key, value = next(iter(entry.items()))
+        if key in {"amount_cents_above", "amount_cents_at_or_above"}:
+            checked = require_amount_cents(value, f"human_approval.{key}")
+            threshold = checked if threshold is None else min(threshold, checked)
+        elif key == "tool_admin":
+            if not _as_bool(value, "human_approval.tool_admin"):
+                raise PolicyDeniedError("human_approval.tool_admin cannot be false")
+            require_for_admin = True
+        elif key == "disposition":
+            if value != "ask":
+                raise PolicyDeniedError("human_approval.disposition must be ask")
+            require_for_ask = True
+        else:
+            raise PolicyDeniedError(f"unsupported human_approval.required_when rule: {key}")
+    return ApprovalPolicy(
+        required_when_amount_at_or_above=threshold,
+        require_for_admin=require_for_admin,
+        require_for_ask=require_for_ask,
+        timeout_seconds=timeout,
+        on_timeout=on_timeout,
+    )
+
+
 def load_policy(path: Path) -> PolicyBundle:
     raw = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
@@ -90,8 +147,8 @@ def load_policy(path: Path) -> PolicyBundle:
     denied_models = frozenset(name.lower() for name in _as_str_list(raw.get("denied_models", []), "denied_models"))
     allowed_models = frozenset(name.lower() for name in _as_str_list(raw.get("allowed_models", []), "allowed_models"))
     autonomy = raw.get("autonomy_level", 1)
-    if isinstance(autonomy, bool) or not isinstance(autonomy, int) or autonomy < 0:
-        raise PolicyDeniedError("autonomy_level must be a non-negative integer")
+    if isinstance(autonomy, bool) or not isinstance(autonomy, int) or autonomy not in ALLOWED_AUTONOMY_LEVELS:
+        raise PolicyDeniedError("autonomy_level must be an integer between 0 and 3")
     return PolicyBundle(
         default_action=default_action,
         tools=tools,
@@ -103,8 +160,9 @@ def load_policy(path: Path) -> PolicyBundle:
 
 
 class PolicyEngine:
-    def __init__(self, bundle: PolicyBundle) -> None:
+    def __init__(self, bundle: PolicyBundle, *, approval_policy: ApprovalPolicy | None = None) -> None:
         self.bundle = bundle
+        self.approval_policy = approval_policy
 
     def tool_policy(self, name: str) -> ToolPolicy:
         policy = self.bundle.tools.get(name)
@@ -136,16 +194,26 @@ class PolicyEngine:
             raise PolicyDeniedError("amount_cents is required for this tool")
         return policy
 
+    def effective_approval_threshold(self, policy: ToolPolicy) -> int | None:
+        candidates: list[int] = []
+        if policy.require_approval_above_cents is not None:
+            candidates.append(policy.require_approval_above_cents)
+        if self.approval_policy is not None and self.approval_policy.required_when_amount_at_or_above is not None:
+            candidates.append(self.approval_policy.required_when_amount_at_or_above)
+        return min(candidates) if candidates else None
+
     def requires_approval(self, policy: ToolPolicy, amount: int | None) -> bool:
+        if policy.admin:
+            return True
+        if self.bundle.autonomy_level == 0:
+            return True
         if self.bundle.autonomy_level == 1:
             return policy.max_amount_cents is not None or policy.require_approval_above_cents is not None
         if self.bundle.autonomy_level == 2:
-            return (
-                policy.require_approval_above_cents is not None
-                and amount is not None
-                and amount > policy.require_approval_above_cents
-            )
-        return False
+            threshold = self.effective_approval_threshold(policy)
+            return threshold is not None and amount is not None and amount >= threshold
+        # Level 3 ("admin_only"): non-admin tools run without approval holds; admin tools remain denied above.
+        return policy.admin
 
     def model_allowed(self, model_id: str) -> bool:
         lowered = model_id.lower()

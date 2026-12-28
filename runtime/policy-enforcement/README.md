@@ -1,11 +1,13 @@
 # Policy enforcement
 
-The native engine loads `policies/tool-allowlist.yaml` and denies by
-default.
+The default runtime enforcement path is YAML-only: `ControlPlane` loads
+`policies/tool-allowlist.yaml`, `human-approval-policy.yaml`, and
+`delegation-policy.yaml` and denies by default.
 
-`policies/agent-authorization.rego` is the OPA equivalent. Use
-`adapters.opa.evaluate` when an OPA server is available. If OPA fails,
-deny the action.
+`policies/agent-authorization.rego` and `adapters.opa.evaluate` are an
+**optional side path**—they are not invoked by `ControlPlane` unless an
+adopting application deploys an OPA server and wires the adapter in. If
+OPA fails or returns no result, fail closed.
 
 Required input fields for `enterprise.agent.authz.allow`: `token.valid`,
 `kill_switch`, `session.tenant_id`, `session.scopes`,

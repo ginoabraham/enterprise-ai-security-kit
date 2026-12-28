@@ -8,7 +8,21 @@ If an operator installs an upstream package, that package remains
 under its own license. The kit's MIT license does not relicense
 those packages.
 
-## Runtime and policy
+## Runtime dependencies
+
+Installed automatically with this package under their own licenses:
+
+### PyYAML
+- Source: https://pyyaml.org/ (https://github.com/yaml/pyyaml)
+- License: MIT
+- Use in this kit: parsing policy YAML files (`tool-allowlist.yaml`, `human-approval-policy.yaml`, `delegation-policy.yaml`, `data-classification.yaml`)
+
+### PyJWT
+- Source: https://github.com/jpadilla/pyjwt
+- License: MIT
+- Use in this kit: HS256 session token signing and verification in `identity.TokenIssuer`
+
+## Runtime and policy (optional integrations)
 
 ### Microsoft Agent Governance Toolkit
 - Source: https://github.com/microsoft/agent-governance-toolkit
@@ -55,7 +69,7 @@ those packages.
 - Source: https://github.com/GenAI-Security-Project/agent-control-standard
 - Code license: Apache-2.0
 - Documentation license: CC-BY-SA-4.0
-- Use in this kit: original implementation of allow, deny, modify, ask, and defer dispositions
+- Use in this kit: `ControlPlane` currently emits `allow`, `deny`, and `ask` dispositions; `modify` and `defer` are declared in `models.Disposition` / `adapters/acs.py` as reserved names and are not emitted by the local runtime.
 
 ### GATE
 - Source: https://github.com/deterministic-agents/gate

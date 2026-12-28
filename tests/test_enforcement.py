@@ -56,7 +56,21 @@ def test_negative_amount_is_rejected(plane, agent_token) -> None:
     assert decision.disposition == "deny"
 
 
-def test_approval_path(plane, agent_token) -> None:
+def test_approval_path(plane, agent_token, approver_token) -> None:
+    below = ToolCall(
+        name="post_action",
+        arguments={"record_id": "REC-0", "amount_cents": 9999},
+        amount_cents=9999,
+    )
+    assert plane.authorize_tool(agent_token, below).allowed
+
+    at_threshold = ToolCall(
+        name="post_action",
+        arguments={"record_id": "REC-T", "amount_cents": 10000},
+        amount_cents=10000,
+    )
+    assert plane.authorize_tool(agent_token, at_threshold).disposition == "ask"
+
     call = ToolCall(
         name="post_action",
         arguments={"record_id": "REC-1", "amount_cents": 20000},
@@ -66,7 +80,7 @@ def test_approval_path(plane, agent_token) -> None:
     assert decision.disposition == "ask"
     with pytest.raises(ApprovalRequiredError):
         plane.invoke_tool(agent_token, call)
-    plane.approve("approval-1", token=agent_token, call=call)
+    plane.approve("approval-1", token=agent_token, approver_token=approver_token, call=call)
     allowed, result = plane.invoke_tool(agent_token, call, approval_id="approval-1")
     assert allowed.allowed
     assert result["posted"] is True

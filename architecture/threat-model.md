@@ -11,7 +11,7 @@ adopting project must still produce its own model.
 | T4 | 2 | Confidential document returned to a low scope | Classification scope |
 | T5 | 3 | Agent calls an administrative tool | Admin tools denied |
 | T6 | 3 | Agent exceeds amount authority | Integer amount limits |
-| T7 | 4 | Tool handler runs an arbitrary command | Execution sandbox allowlist |
+| T7 | 4 | Tool handler runs an arbitrary command | `ControlPlane.run_command()` / `ExecutionSandbox` allowlist (in-process Python handlers are not OS-sandboxed unless they invoke it) |
 | T8 | 5 | Missing evidence after an incident | Hash-chained audit |
 | T9 | 6 | Stolen or replayed session | Token expiry and run-bound jti |
 | T10 | 7 | Child agent receives broader scopes | Delegation subset rule |

@@ -19,6 +19,7 @@ tools:
     scopes: [records:write_limited]
     allowed_arguments: [record_id, amount_cents]
     max_amount_cents: 50000
+    # Inclusive threshold: amounts >= 10000 cents require human approval.
     require_approval_above_cents: 10000
   - name: retrieve_document
     scopes: [rag:read]

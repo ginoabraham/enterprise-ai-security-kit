@@ -1,6 +1,9 @@
+# Loaded at runtime by ControlPlane via policy.load_approval_policy().
+# Thresholds are inclusive: amounts >= 10000 cents require human approval.
+# Admin tools remain denied to agent sessions regardless of approvals.
 human_approval:
   required_when:
-    - amount_cents_above: 10000
+    - amount_cents_at_or_above: 10000
     - tool_admin: true
     - disposition: ask
   timeout_seconds: 86400

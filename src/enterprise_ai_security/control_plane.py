@@ -10,22 +10,21 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 from enterprise_ai_security.amounts import bound_amount_cents
 from enterprise_ai_security.audit import AuditLog
 from enterprise_ai_security.circuit_breaker import CircuitBreaker
-from enterprise_ai_security.delegation import delegate
+from enterprise_ai_security.delegation import DelegationPolicy, delegate, load_delegation_policy
 from enterprise_ai_security.exceptions import (
     ApprovalRequiredError,
     PolicyDeniedError,
+    ScopeViolationError,
     SecurityError,
     TenantIsolationError,
 )
 from enterprise_ai_security.identity import TokenIssuer
 from enterprise_ai_security.model_gateway import ModelGateway
 from enterprise_ai_security.models import Decision, SessionClaims, ToolCall
-from enterprise_ai_security.policy import PolicyEngine, load_policy
+from enterprise_ai_security.policy import ApprovalPolicy, PolicyEngine, load_approval_policy, load_policy
 from enterprise_ai_security.rag import Document, SecureRag
 from enterprise_ai_security.sandbox import ExecutionSandbox
 
@@ -72,7 +71,17 @@ class ControlPlane:
         ):
             raise ValueError("approval_ttl_seconds must be a positive integer")
         self.issuer = issuer
-        self.policy = PolicyEngine(load_policy(policy_path))
+        approval_path = policy_path.parent / "human-approval-policy.yaml"
+        self._approval_policy = (
+            load_approval_policy(approval_path, fallback_timeout_seconds=approval_ttl_seconds)
+            if approval_path.is_file()
+            else ApprovalPolicy(timeout_seconds=approval_ttl_seconds)
+        )
+        delegation_path = policy_path.parent / "delegation-policy.yaml"
+        self._delegation_policy = (
+            load_delegation_policy(delegation_path) if delegation_path.is_file() else DelegationPolicy()
+        )
+        self.policy = PolicyEngine(load_policy(policy_path), approval_policy=self._approval_policy)
         self.audit = AuditLog()
         if rag is not None:
             self.rag = rag
@@ -87,24 +96,9 @@ class ControlPlane:
         self._tools: dict[str, ToolHandler] = {}
         self._approvals: dict[str, ApprovalRecord] = {}
         self._approval_lock = threading.Lock()
-        self._approval_ttl_seconds = self._load_approval_ttl(policy_path, approval_ttl_seconds)
+        self._approval_ttl_seconds = self._approval_policy.timeout_seconds
         if self.policy.bundle.kill_switch:
             self.breaker.kill()
-
-    def _load_approval_ttl(self, policy_path: Path, fallback: int) -> int:
-        approval_path = policy_path.parent / "human-approval-policy.yaml"
-        if not approval_path.is_file():
-            return fallback
-        raw = yaml.safe_load(approval_path.read_text(encoding="utf-8"))
-        if not isinstance(raw, dict):
-            raise PolicyDeniedError("human approval policy must be a mapping")
-        section = raw.get("human_approval")
-        if not isinstance(section, dict):
-            raise PolicyDeniedError("human_approval section must be a mapping")
-        timeout = section.get("timeout_seconds", fallback)
-        if isinstance(timeout, bool) or not isinstance(timeout, int) or timeout <= 0:
-            raise PolicyDeniedError("human_approval.timeout_seconds must be a positive integer")
-        return timeout
 
     def _audit(
         self,
@@ -134,20 +128,19 @@ class ControlPlane:
         approval_id: str,
         *,
         token: str,
+        approver_token: str,
         call: ToolCall,
-        approver_token: str | None = None,
     ) -> None:
         if not isinstance(approval_id, str) or not approval_id.strip():
             raise PolicyDeniedError("approval_id must be a non-empty string")
         claims = self.issuer.verify(token)
-        approver_id = claims.subject
-        if approver_token is not None:
-            approver_claims = self.issuer.verify(approver_token)
-            if approver_claims.tenant_id != claims.tenant_id:
-                raise TenantIsolationError("approver must belong to the same tenant")
-            if approver_claims.subject == claims.subject or approver_claims.agent_id == claims.agent_id:
-                raise PolicyDeniedError("self-approval is denied")
-            approver_id = approver_claims.subject
+        approver_claims = self.issuer.verify(approver_token)
+        if approver_claims.tenant_id != claims.tenant_id:
+            raise TenantIsolationError("approver must belong to the same tenant")
+        if approver_claims.subject == claims.subject or approver_claims.agent_id == claims.agent_id:
+            raise PolicyDeniedError("self-approval is denied")
+        if "approvals:grant" not in approver_claims.scopes:
+            raise ScopeViolationError("approver token requires approvals:grant scope")
         amount = bound_amount_cents(call.amount_cents, call.arguments)
         with self._approval_lock:
             if approval_id in self._approvals:
@@ -159,7 +152,7 @@ class ControlPlane:
                 subject=claims.subject,
                 tenant_id=claims.tenant_id,
                 run_id=claims.run_id,
-                approver=approver_id,
+                approver=approver_claims.subject,
                 amount_cents=amount,
                 args_hash=_args_hash(call.arguments),
                 expires_at=self.issuer.now() + self._approval_ttl_seconds,
@@ -172,7 +165,7 @@ class ControlPlane:
                 "approval_id": approval_id,
                 "tool": call.name,
                 "amount_cents": amount,
-                "approver": approver_id,
+                "approver": approver_claims.subject,
             },
         )
 
@@ -225,10 +218,16 @@ class ControlPlane:
         approval_id: str | None = None,
         require_handler: bool = False,
         consume_approval: bool = False,
+        acquire_probe: bool = False,
     ) -> tuple[Decision, SessionClaims | None, ToolHandler | None]:
         claims: SessionClaims | None = None
+        probe_acquired = False
         try:
-            self.breaker.before_call()
+            if acquire_probe:
+                self.breaker.before_call()
+                probe_acquired = True
+            else:
+                self.breaker.check()
             claims = self.issuer.verify(token)
             policy = self.policy.evaluate_tool(claims, call)
             amount = bound_amount_cents(call.amount_cents, call.arguments)
@@ -242,6 +241,8 @@ class ControlPlane:
                 with self._approval_lock:
                     record = self._approval_matches_locked(approval_id, claims, call, amount)
                     if record is None:
+                        if probe_acquired:
+                            self.breaker.release_probe()
                         event = self._audit(
                             claims=claims,
                             action=call.name,
@@ -273,6 +274,8 @@ class ControlPlane:
                 handler,
             )
         except SecurityError as exc:
+            if probe_acquired:
+                self.breaker.release_probe()
             return self._deny(claims=claims, action=call.name, error=exc), claims, None
 
     def authorize_tool(self, token: str, call: ToolCall, *, approval_id: str | None = None) -> Decision:
@@ -282,6 +285,7 @@ class ControlPlane:
             approval_id=approval_id,
             require_handler=False,
             consume_approval=False,
+            acquire_probe=False,
         )
         return decision
 
@@ -298,6 +302,7 @@ class ControlPlane:
             approval_id=approval_id,
             require_handler=True,
             consume_approval=True,
+            acquire_probe=True,
         )
         if decision.disposition == "ask":
             raise ApprovalRequiredError(decision.reason)
@@ -324,6 +329,53 @@ class ControlPlane:
         )
         return decision, result
 
+    def run_command(
+        self,
+        token: str,
+        argv: list[str],
+        *,
+        tool_name: str = "run_command",
+        cwd: Path | None = None,
+        approval_id: str | None = None,
+    ) -> str:
+        call = ToolCall(name=tool_name, arguments={"argv": list(argv)})
+        decision, claims, _handler = self._authorize_tool_internal(
+            token,
+            call,
+            approval_id=approval_id,
+            require_handler=False,
+            consume_approval=True,
+            acquire_probe=True,
+        )
+        if decision.disposition == "ask":
+            raise ApprovalRequiredError(decision.reason)
+        if not decision.allowed:
+            raise PolicyDeniedError(decision.reason, code=decision.code)
+        assert claims is not None
+        try:
+            output = self.sandbox.run(list(argv), cwd=cwd)
+        except SecurityError as exc:
+            self.breaker.record_failure()
+            self._deny(claims=claims, action=tool_name, error=exc)
+            raise
+        except Exception:
+            self.breaker.record_failure()
+            self._audit(
+                claims=claims,
+                action=tool_name,
+                decision="error",
+                details={"outcome": "failure"},
+            )
+            raise
+        self.breaker.record_success()
+        self._audit(
+            claims=claims,
+            action=tool_name,
+            decision="allow",
+            details={"outcome": "success"},
+        )
+        return output
+
     def complete(
         self,
         token: str,
@@ -334,9 +386,11 @@ class ControlPlane:
         document: Document | None = None,
     ) -> str:
         claims: SessionClaims | None = None
+        probe_acquired = False
         try:
             claims = self.issuer.verify(token)
             self.breaker.before_call()
+            probe_acquired = True
             if untrusted_document is not None and document is not None:
                 raise PolicyDeniedError("pass either untrusted_document or document, not both")
             document_text = untrusted_document
@@ -351,8 +405,21 @@ class ControlPlane:
                 untrusted_document=document_text,
             )
         except SecurityError as exc:
+            if probe_acquired:
+                self.breaker.release_probe()
             self._deny(claims=claims, action="model.complete", error=exc)
             raise
+        except Exception:
+            if probe_acquired:
+                self.breaker.record_failure()
+            self._audit(
+                claims=claims,
+                action="model.complete",
+                decision="error",
+                details={"outcome": "failure", "model_id": model_id},
+            )
+            raise
+        self.breaker.record_success()
         self._audit(
             claims=claims,
             action="model.complete",
@@ -363,13 +430,28 @@ class ControlPlane:
 
     def retrieve(self, token: str, doc_id: str) -> Document:
         claims: SessionClaims | None = None
+        probe_acquired = False
         try:
             claims = self.issuer.verify(token)
             self.breaker.before_call()
+            probe_acquired = True
             document = self.rag.retrieve(claims, doc_id)
         except SecurityError as exc:
+            if probe_acquired:
+                self.breaker.release_probe()
             self._deny(claims=claims, action="rag.retrieve", error=exc)
             raise
+        except Exception:
+            if probe_acquired:
+                self.breaker.record_failure()
+            self._audit(
+                claims=claims,
+                action="rag.retrieve",
+                decision="error",
+                details={"outcome": "failure", "doc_id": doc_id},
+            )
+            raise
+        self.breaker.record_success()
         self._audit(
             claims=claims,
             action="rag.retrieve",
@@ -380,13 +462,28 @@ class ControlPlane:
 
     def retrieve_for_model(self, token: str, doc_id: str) -> Document:
         claims: SessionClaims | None = None
+        probe_acquired = False
         try:
             claims = self.issuer.verify(token)
             self.breaker.before_call()
+            probe_acquired = True
             document = self.rag.retrieve(claims, doc_id)
         except SecurityError as exc:
+            if probe_acquired:
+                self.breaker.release_probe()
             self._deny(claims=claims, action="rag.retrieve", error=exc)
             raise
+        except Exception:
+            if probe_acquired:
+                self.breaker.record_failure()
+            self._audit(
+                claims=claims,
+                action="rag.retrieve",
+                decision="error",
+                details={"outcome": "failure", "doc_id": doc_id},
+            )
+            raise
+        self.breaker.record_success()
         self._audit(
             claims=claims,
             action="rag.retrieve",
@@ -410,9 +507,11 @@ class ControlPlane:
         max_amount_cents: int,
     ) -> str:
         claims: SessionClaims | None = None
+        probe_acquired = False
         try:
             claims = self.issuer.verify(token)
             self.breaker.before_call()
+            probe_acquired = True
             child = delegate(
                 self.issuer,
                 claims,
@@ -421,10 +520,24 @@ class ControlPlane:
                 scopes=scopes,
                 max_amount_cents=max_amount_cents,
                 run_id=claims.run_id,
+                policy=self._delegation_policy,
             )
         except SecurityError as exc:
+            if probe_acquired:
+                self.breaker.release_probe()
             self._deny(claims=claims, action="agent.delegate", error=exc)
             raise
+        except Exception:
+            if probe_acquired:
+                self.breaker.record_failure()
+            self._audit(
+                claims=claims,
+                action="agent.delegate",
+                decision="error",
+                details={"outcome": "failure", "child_agent_id": child_agent_id},
+            )
+            raise
+        self.breaker.record_success()
         self._audit(
             claims=claims,
             action="agent.delegate",
