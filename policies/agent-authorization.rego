@@ -12,6 +12,7 @@ allow if {
   required_scopes_present
   arguments_allowed
   amount_within_limit
+  approval_satisfied
 }
 
 tenant_matches if {
@@ -29,14 +30,22 @@ required_scopes_present if {
   required - granted == set()
 }
 
+has_arguments if {
+  _ := input.tool.arguments
+}
+
 arguments_allowed if {
-  not input.tool.arguments
+  not has_arguments
+}
+
+arguments_allowed if {
+  input.tool.arguments == null
 }
 
 arguments_allowed if {
   is_object(input.tool.arguments)
   is_array(input.tool.allowed_arguments)
-  provided := {k | input.tool.arguments[k]}
+  provided := {k | _ := input.tool.arguments[k]}
   allowed := {a | a := input.tool.allowed_arguments[_]}
   provided - allowed == set()
 }
@@ -47,15 +56,63 @@ non_negative_int(value) if {
   value >= 0
 }
 
+has_arg_amount if {
+  _ := input.tool.arguments.amount_cents
+}
+
+amount_matches_arguments if {
+  not has_arguments
+}
+
+amount_matches_arguments if {
+  input.tool.arguments == null
+}
+
+amount_matches_arguments if {
+  is_object(input.tool.arguments)
+  non_negative_int(input.tool.arguments.amount_cents)
+  input.tool.arguments.amount_cents == input.tool.amount_cents
+}
+
 amount_within_limit if {
   input.tool.amount_cents == null
   input.tool.max_amount_cents == null
+  not has_arg_amount
 }
 
 amount_within_limit if {
   non_negative_int(input.tool.amount_cents)
   non_negative_int(input.session.max_amount_cents)
   non_negative_int(input.tool.max_amount_cents)
+  amount_matches_arguments
   input.tool.amount_cents <= input.session.max_amount_cents
   input.tool.amount_cents <= input.tool.max_amount_cents
+}
+
+has_approval_threshold if {
+  _ := input.tool.require_approval_above_cents
+  input.tool.require_approval_above_cents != null
+}
+
+requires_approval if {
+  has_approval_threshold
+  non_negative_int(input.tool.require_approval_above_cents)
+  non_negative_int(input.tool.amount_cents)
+  input.tool.amount_cents >= input.tool.require_approval_above_cents
+}
+
+approval_satisfied if {
+  not has_approval_threshold
+}
+
+approval_satisfied if {
+  has_approval_threshold
+  non_negative_int(input.tool.require_approval_above_cents)
+  non_negative_int(input.tool.amount_cents)
+  input.tool.amount_cents < input.tool.require_approval_above_cents
+}
+
+approval_satisfied if {
+  requires_approval
+  input.approval.granted == true
 }

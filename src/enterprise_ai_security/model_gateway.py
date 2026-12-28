@@ -18,6 +18,7 @@ def default_mock_model(prompt: str) -> str:
 class ModelGateway:
     def __init__(self, policy: PolicyEngine, model: MockModel | None = None) -> None:
         self._policy = policy
+        self._custom_model = model
         self._model = model or default_mock_model
 
     def complete(self, *, model_id: str, user_text: str, untrusted_document: str | None = None) -> str:
@@ -29,6 +30,8 @@ class ModelGateway:
         """
         if not self._policy.model_allowed(model_id):
             raise ModelDeniedError(f"model {model_id} is denied")
+        if self._custom_model is None and model_id.lower() != "mock":
+            raise ModelDeniedError(f"no model backend configured for {model_id}")
         inspect_untrusted(user_text)
         prompt = user_text
         if untrusted_document is not None:

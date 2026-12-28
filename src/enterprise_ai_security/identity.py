@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 import uuid
@@ -15,21 +16,34 @@ from enterprise_ai_security.exceptions import PolicyDeniedError, Unauthenticated
 from enterprise_ai_security.models import SessionClaims
 
 SPIFFE_PREFIX = "spiffe://"
+_MAX_SPIFFE_ID_BYTES = 2048
+_MAX_TRUST_DOMAIN_LEN = 255
+_TRUST_DOMAIN_RE = re.compile(r"^[a-z0-9._-]+$")
+_PATH_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
 
 def parse_spiffe_id(spiffe_id: str) -> tuple[str, str]:
     if not isinstance(spiffe_id, str) or not spiffe_id.startswith(SPIFFE_PREFIX):
         raise UnauthenticatedError("SPIFFE ID must start with spiffe://")
-    if any(ord(ch) <= 0x20 or ord(ch) == 0x7F or ch in {"?", "#", "@", "\\"} for ch in spiffe_id):
-        raise UnauthenticatedError("SPIFFE ID contains a forbidden character")
+    if len(spiffe_id.encode("utf-8")) > _MAX_SPIFFE_ID_BYTES:
+        raise UnauthenticatedError("SPIFFE ID exceeds maximum length")
     remainder = spiffe_id[len(SPIFFE_PREFIX) :]
+    if any(ord(ch) <= 0x20 or ord(ch) == 0x7F or ch in {"?", "#", "@", "\\", "%", ":"} for ch in remainder):
+        raise UnauthenticatedError("SPIFFE ID contains a forbidden character")
     if "/" not in remainder:
         raise UnauthenticatedError("SPIFFE ID must include a trust domain and path")
     trust_domain, path = remainder.split("/", 1)
-    if not trust_domain or not path:
+    if (
+        not trust_domain
+        or len(trust_domain) > _MAX_TRUST_DOMAIN_LEN
+        or trust_domain in {".", ".."}
+        or not _TRUST_DOMAIN_RE.fullmatch(trust_domain)
+    ):
+        raise UnauthenticatedError("SPIFFE ID trust domain is invalid")
+    if not path:
         raise UnauthenticatedError("SPIFFE ID is incomplete")
-    segments = [trust_domain, *path.split("/")]
-    if any(not segment or segment in {".", ".."} for segment in segments):
+    segments = path.split("/")
+    if any(not segment or segment in {".", ".."} or not _PATH_SEGMENT_RE.fullmatch(segment) for segment in segments):
         raise UnauthenticatedError("SPIFFE ID path is invalid")
     return trust_domain, path
 
@@ -68,6 +82,7 @@ class TokenIssuer:
         self._lock = threading.Lock()
         self._active_jti: dict[str, tuple[str, int]] = {}
         self._children: dict[str, set[str]] = {}
+        self._parent: dict[str, str] = {}
 
     def now(self) -> int:
         return int(self._clock())
@@ -103,6 +118,7 @@ class TokenIssuer:
         parse_spiffe_id(spiffe_id)
         now = self.now()
         jti = str(uuid.uuid4())
+        expires_at = now + ttl_seconds
         payload: dict[str, Any] = {
             "iss": self._issuer,
             "sub": subject,
@@ -114,17 +130,26 @@ class TokenIssuer:
             "run_id": run_id,
             "jti": jti,
             "iat": now,
-            "exp": now + ttl_seconds,
+            "exp": expires_at,
             "delegation_depth": delegation_depth,
         }
         if delegated_by is not None:
             payload["delegated_by"] = _require_non_empty_str(delegated_by, "delegated_by")
-        token = jwt.encode(payload, self._secret, algorithm="HS256")
         with self._lock:
             self._prune_expired_locked(now)
-            self._active_jti[jti] = (run_id, now + ttl_seconds)
+            if parent_jti is not None:
+                parent_record = self._active_jti.get(parent_jti)
+                if parent_record is None:
+                    raise UnauthenticatedError("parent session is not active")
+                expires_at = min(expires_at, parent_record[1])
+                if expires_at <= now:
+                    raise UnauthenticatedError("parent session has expired")
+                payload["exp"] = expires_at
+            token = jwt.encode(payload, self._secret, algorithm="HS256")
+            self._active_jti[jti] = (run_id, expires_at)
             if parent_jti is not None:
                 self._children.setdefault(parent_jti, set()).add(jti)
+                self._parent[jti] = parent_jti
         return token
 
     def _prune_expired_locked(self, now: int | None = None) -> None:
@@ -135,11 +160,18 @@ class TokenIssuer:
 
     def _drop_jti_locked(self, jti: str) -> None:
         self._active_jti.pop(jti, None)
+        parent = self._parent.pop(jti, None)
+        if parent is not None:
+            siblings = self._children.get(parent)
+            if siblings is not None:
+                siblings.discard(jti)
+                if not siblings:
+                    self._children.pop(parent, None)
         for child in list(self._children.pop(jti, set())):
             self._drop_jti_locked(child)
 
     def verify(self, token: str, *, expected_run_id: str | None = None) -> SessionClaims:
-        if not token:
+        if not isinstance(token, str) or not token:
             raise UnauthenticatedError("missing session token")
         try:
             payload = jwt.decode(
@@ -158,6 +190,9 @@ class TokenIssuer:
         expires_at = payload.get("exp")
         if isinstance(expires_at, bool) or not isinstance(expires_at, int) or expires_at <= now:
             raise UnauthenticatedError("session token has expired")
+        issued_at = payload.get("iat")
+        if isinstance(issued_at, bool) or not isinstance(issued_at, int) or issued_at > expires_at:
+            raise UnauthenticatedError("session token iat is invalid")
         jti = payload.get("jti")
         subject = payload.get("sub")
         agent_id = payload.get("agent_id")

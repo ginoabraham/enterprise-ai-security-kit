@@ -43,7 +43,8 @@ def plane(issuer: TokenIssuer) -> ControlPlane:
                 body="confidential payroll",
                 readers=frozenset({"user-a"}),
             ),
-        ]
+        ],
+        classification_policy_path=ROOT / "policies" / "data-classification.yaml",
     )
     control = ControlPlane(policy_path=POLICY, issuer=issuer, rag=rag)
 

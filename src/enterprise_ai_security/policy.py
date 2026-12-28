@@ -21,6 +21,7 @@ class ToolPolicy:
     require_approval_above_cents: int | None
     admin: bool
     allowed_arguments: frozenset[str] | None
+    write: bool = False
 
 
 @dataclass(frozen=True)
@@ -117,6 +118,11 @@ def load_policy(path: Path) -> PolicyBundle:
         if not isinstance(item, dict) or not isinstance(item.get("name"), str) or not item["name"].strip():
             raise PolicyDeniedError("each tool policy needs a non-empty name")
         name = item["name"]
+        if name in tools:
+            raise PolicyDeniedError(f"duplicate tool policy: {name}")
+        scopes_list = _as_str_list(item.get("scopes"), f"{name}.scopes")
+        if not scopes_list:
+            raise PolicyDeniedError(f"{name}.scopes must not be empty")
         allowed_arguments_raw = item.get("allowed_arguments")
         allowed_arguments = (
             frozenset(_as_str_list(allowed_arguments_raw, f"{name}.allowed_arguments"))
@@ -130,13 +136,20 @@ def load_policy(path: Path) -> PolicyBundle:
         )
         if max_amount is not None and approval_above is not None and approval_above > max_amount:
             raise PolicyDeniedError(f"{name}: require_approval_above_cents cannot exceed max_amount_cents")
+        write_raw = item.get("write")
+        write = (
+            _as_bool(write_raw, f"{name}.write")
+            if write_raw is not None
+            else (max_amount is not None or approval_above is not None)
+        )
         tools[name] = ToolPolicy(
             name=name,
-            scopes=frozenset(_as_str_list(item.get("scopes", []), f"{name}.scopes")),
+            scopes=frozenset(scopes_list),
             max_amount_cents=max_amount,
             require_approval_above_cents=approval_above,
             admin=_as_bool(item.get("admin", False), "admin"),
             allowed_arguments=allowed_arguments,
+            write=write,
         )
     denied_models = frozenset(name.lower() for name in _as_str_list(raw.get("denied_models", []), "denied_models"))
     allowed_models = frozenset(name.lower() for name in _as_str_list(raw.get("allowed_models", []), "allowed_models"))
@@ -202,7 +215,11 @@ class PolicyEngine:
         if self.bundle.autonomy_level == 0:
             return True
         if self.bundle.autonomy_level == 1:
-            return policy.max_amount_cents is not None or policy.require_approval_above_cents is not None
+            return (
+                policy.write
+                or policy.max_amount_cents is not None
+                or policy.require_approval_above_cents is not None
+            )
         if self.bundle.autonomy_level == 2:
             threshold = self.effective_approval_threshold(policy)
             return threshold is not None and amount is not None and amount >= threshold

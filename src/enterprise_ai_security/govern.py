@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import inspect
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, TypeVar
 
 from enterprise_ai_security.control_plane import ControlPlane
+from enterprise_ai_security.exceptions import PolicyDeniedError
 from enterprise_ai_security.identity import TokenIssuer
 from enterprise_ai_security.models import ToolCall
 
@@ -24,6 +26,7 @@ class GovernedTool:
         token: str | None,
         token_provider: Callable[[], str] | None,
         approval_id: str | None,
+        wrapped: Callable[..., Any] | None = None,
     ) -> None:
         self.__name__ = f"governed_{name}"
         self.tool_name = name
@@ -31,6 +34,16 @@ class GovernedTool:
         self._token = token
         self._token_provider = token_provider
         self._approval_id = approval_id
+        if wrapped is not None:
+            self.__wrapped__ = wrapped
+            self.__doc__ = getattr(wrapped, "__doc__", None)
+            annotations = getattr(wrapped, "__annotations__", None)
+            if isinstance(annotations, dict):
+                self.__annotations__ = dict(annotations)
+            try:
+                self.__signature__ = inspect.signature(wrapped)
+            except (TypeError, ValueError):
+                pass
 
     def _resolve_token(self, override: str | None) -> str:
         if override is not None:
@@ -48,10 +61,13 @@ class GovernedTool:
         token: str | None = None,
         approval_id: str | None = None,
     ) -> Any:
+        if not isinstance(arguments, Mapping):
+            raise PolicyDeniedError("tool arguments must be a mapping")
+        args_dict = dict(arguments)
         call = ToolCall(
             name=self.tool_name,
-            arguments=arguments,
-            amount_cents=arguments.get("amount_cents"),
+            arguments=args_dict,
+            amount_cents=args_dict.get("amount_cents"),
         )
         effective_approval = self._approval_id if approval_id is None else approval_id
         _decision, result = self.control_plane.invoke_tool(
@@ -102,4 +118,5 @@ def govern(
         token=token,
         token_provider=token_provider,
         approval_id=approval_id,
+        wrapped=tool,
     )

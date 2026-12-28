@@ -21,6 +21,7 @@ from enterprise_ai_security.exceptions import (
     SecurityError,
     TenantIsolationError,
 )
+from enterprise_ai_security.guardrails import redact_secrets
 from enterprise_ai_security.identity import TokenIssuer
 from enterprise_ai_security.model_gateway import MockModel, ModelGateway
 from enterprise_ai_security.models import Decision, SessionClaims, ToolCall
@@ -124,6 +125,7 @@ class ControlPlane:
         self.breaker = breaker or CircuitBreaker()
         self.models = ModelGateway(self.policy, model=model)
         self._tools: dict[str, ToolHandler] = {}
+        self._tools_lock = threading.Lock()
         self._approvals: dict[str, ApprovalRecord] = {}
         self._approval_lock = threading.Lock()
         self._approval_ttl_seconds = self._approval_policy.timeout_seconds
@@ -151,7 +153,13 @@ class ControlPlane:
         )
 
     def register_tool(self, name: str, handler: ToolHandler) -> None:
-        self._tools[name] = handler
+        with self._tools_lock:
+            self._tools[name] = handler
+
+    def _prune_expired_approvals_locked(self, now: int) -> None:
+        expired = [key for key, record in self._approvals.items() if record.expires_at <= now]
+        for key in expired:
+            del self._approvals[key]
 
     def approve(
         self,
@@ -168,6 +176,8 @@ class ControlPlane:
                 raise PolicyDeniedError("approval_id must be a non-empty string")
             claims = self.issuer.verify(token)
             approver_claims = self.issuer.verify(approver_token)
+            if approver_claims.delegation_depth != 0:
+                raise PolicyDeniedError("delegated sessions cannot grant human approvals")
             if approver_claims.tenant_id != claims.tenant_id:
                 raise TenantIsolationError("approver must belong to the same tenant")
             if approver_claims.subject == claims.subject or approver_claims.agent_id == claims.agent_id:
@@ -179,7 +189,9 @@ class ControlPlane:
                 raise PolicyDeniedError("administrative tools cannot be approved for agent sessions")
             amount = bound_amount_cents(call.amount_cents, call.arguments)
             args_digest = _args_hash(call.arguments)
+            now = self.issuer.now()
             with self._approval_lock:
+                self._prune_expired_approvals_locked(now)
                 if approval_id in self._approvals:
                     raise PolicyDeniedError("approval_id already exists")
                 self._approvals[approval_id] = ApprovalRecord(
@@ -192,7 +204,7 @@ class ControlPlane:
                     approver=approver_claims.subject,
                     amount_cents=amount,
                     args_hash=args_digest,
-                    expires_at=self.issuer.now() + self._approval_ttl_seconds,
+                    expires_at=now + self._approval_ttl_seconds,
                 )
         except SecurityError as exc:
             self._deny(claims=claims, action="approval.grant", error=exc)
@@ -241,14 +253,15 @@ class ControlPlane:
         error: SecurityError,
         tenant_id: str = "",
     ) -> Decision:
+        safe_reason = redact_secrets(str(error))
         event = self._audit(
             claims=claims,
             action=action,
             decision="deny",
             tenant_id=tenant_id,
-            details={"code": error.code, "reason": str(error)},
+            details={"code": error.code, "reason": safe_reason},
         )
-        return Decision(disposition="deny", code=error.code, reason=str(error), audit_id=event.event_id)
+        return Decision(disposition="deny", code=error.code, reason=safe_reason, audit_id=event.event_id)
 
     def _authorize_tool_internal(
         self,
@@ -259,7 +272,7 @@ class ControlPlane:
         require_handler: bool = False,
         consume_approval: bool = False,
         acquire_probe: bool = False,
-    ) -> tuple[Decision, SessionClaims | None, ToolHandler | None]:
+    ) -> tuple[Decision, SessionClaims | None, ToolHandler | None, SecurityError | None]:
         claims: SessionClaims | None = None
         probe_acquired = False
         try:
@@ -274,7 +287,8 @@ class ControlPlane:
             needs_approval = self.policy.requires_approval(policy, amount)
             handler: ToolHandler | None = None
             if require_handler:
-                handler = self._tools.get(call.name)
+                with self._tools_lock:
+                    handler = self._tools.get(call.name)
                 if handler is None:
                     raise PolicyDeniedError(f"tool {call.name} has no registered handler")
             if needs_approval:
@@ -299,6 +313,7 @@ class ControlPlane:
                             ),
                             claims,
                             None,
+                            None,
                         )
                     if consume_approval:
                         record.used = True
@@ -312,14 +327,15 @@ class ControlPlane:
                 Decision(disposition="allow", code="ALLOW", reason="policy allowed", audit_id=event.event_id),
                 claims,
                 handler,
+                None,
             )
         except SecurityError as exc:
             if probe_acquired:
                 self.breaker.release_probe()
-            return self._deny(claims=claims, action=call.name, error=exc), claims, None
+            return self._deny(claims=claims, action=call.name, error=exc), claims, None, exc
 
     def authorize_tool(self, token: str, call: ToolCall, *, approval_id: str | None = None) -> Decision:
-        decision, _claims, _handler = self._authorize_tool_internal(
+        decision, _claims, _handler, _error = self._authorize_tool_internal(
             token,
             call,
             approval_id=approval_id,
@@ -336,7 +352,7 @@ class ControlPlane:
         *,
         approval_id: str | None = None,
     ) -> tuple[Decision, Any]:
-        decision, claims, handler = self._authorize_tool_internal(
+        decision, claims, handler, denied_error = self._authorize_tool_internal(
             token,
             call,
             approval_id=approval_id,
@@ -347,6 +363,8 @@ class ControlPlane:
         if decision.disposition == "ask":
             raise ApprovalRequiredError(decision.reason)
         if not decision.allowed:
+            if denied_error is not None:
+                raise denied_error
             raise PolicyDeniedError(decision.reason, code=decision.code)
         assert claims is not None and handler is not None
         try:
@@ -380,20 +398,18 @@ class ControlPlane:
     ) -> str:
         claims: SessionClaims | None = None
         try:
+            self.breaker.check()
+            claims = self.issuer.verify(token)
             validated_argv = validate_argv(argv)
             resolved_cwd = self.sandbox.validate_cwd(cwd)
         except SecurityError as exc:
-            try:
-                claims = self.issuer.verify(token)
-            except SecurityError:
-                claims = None
             self._deny(claims=claims, action=tool_name, error=exc)
             raise
         arguments: dict[str, Any] = {"argv": validated_argv}
         if resolved_cwd is not None:
             arguments["cwd"] = str(resolved_cwd)
         call = ToolCall(name=tool_name, arguments=arguments)
-        decision, claims, _handler = self._authorize_tool_internal(
+        decision, claims, _handler, denied_error = self._authorize_tool_internal(
             token,
             call,
             approval_id=approval_id,
@@ -404,6 +420,8 @@ class ControlPlane:
         if decision.disposition == "ask":
             raise ApprovalRequiredError(decision.reason)
         if not decision.allowed:
+            if denied_error is not None:
+                raise denied_error
             raise PolicyDeniedError(decision.reason, code=decision.code)
         assert claims is not None
         try:
@@ -548,6 +566,12 @@ class ControlPlane:
         except SecurityError as exc:
             self._deny(claims=claims, action="rag.model_export", error=exc)
             raise
+        self._audit(
+            claims=claims,
+            action="rag.model_export",
+            decision="allow",
+            details={"doc_id": doc_id},
+        )
         return document
 
     def delegate_session(

@@ -14,15 +14,21 @@ MARKERS = {
 }
 
 
+IGNORED_DIRS = frozenset({"node_modules", "venv", "dist", "build", "__pycache__", "site-packages"})
+
+
 def scan(root: Path) -> dict[str, list[str]]:
     found: dict[str, list[str]] = {key: [] for key in MARKERS}
     for path in root.rglob("*"):
-        if not path.is_file() or any(part.startswith(".") for part in path.parts):
+        if not path.is_file():
+            continue
+        rel_path = path.relative_to(root)
+        if any(part.startswith(".") or part in IGNORED_DIRS for part in rel_path.parts):
             continue
         if path.suffix.lower() not in {".py", ".md", ".yml", ".yaml", ".json", ".ts", ".js"}:
             continue
         text = path.read_text(encoding="utf-8", errors="ignore").lower()
-        relative = str(path.relative_to(root))
+        relative = str(rel_path)
         for category, needles in MARKERS.items():
             if any(needle in text or needle in relative.lower() for needle in needles):
                 found[category].append(relative)

@@ -48,8 +48,10 @@ class _FakeResponse:
         self._body = body
         self.status = status
 
-    def read(self) -> bytes:
-        return self._body
+    def read(self, size: int = -1) -> bytes:
+        if size is None or size < 0:
+            return self._body
+        return self._body[:size]
 
     def __enter__(self) -> _FakeResponse:
         return self
@@ -289,7 +291,7 @@ def test_invoke_tool_missing_handler_does_not_burn_approval_and_revoked_is_audit
     assert plane.authorize_tool(agent_token, call, approval_id="approval-unreg").allowed
 
     issuer.revoke(agent_token)
-    with pytest.raises(PolicyDeniedError):
+    with pytest.raises(UnauthenticatedError):
         plane.invoke_tool(agent_token, call, approval_id="approval-unreg")
     assert plane.audit.events()[-1].decision == "deny"
 
@@ -542,7 +544,9 @@ def test_control_plane_run_command_uses_sandbox(tmp_path: Path, issuer: TokenIss
         spiffe_id="spiffe://example.local/ns/agents/sa/agent-a",
         run_id="run-cmd-deny",
     )
-    with pytest.raises(PolicyDeniedError):
+    from enterprise_ai_security.exceptions import ScopeViolationError
+
+    with pytest.raises(ScopeViolationError):
         plane.run_command(no_scope, [exe, "-c", "print('no')"])
 
     allowed_token = issuer.issue(

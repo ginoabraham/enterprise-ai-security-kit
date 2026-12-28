@@ -3,28 +3,34 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 
 import yaml
 
 from enterprise_ai_security.exceptions import PolicyDeniedError, TenantIsolationError
 from enterprise_ai_security.models import SessionClaims
 
-DEFAULT_CLASSIFICATION_SCOPES = {
-    "public": "rag:read",
-    "internal": "rag:read",
-    "confidential": "rag:confidential",
-    "restricted": "rag:restricted",
-}
-DEFAULT_MODEL_EXPORT = {
-    "public": True,
-    "internal": True,
-    "confidential": False,
-    "restricted": False,
-}
-CLASSIFICATION_SCOPES = DEFAULT_CLASSIFICATION_SCOPES
-MODEL_EXPORT = DEFAULT_MODEL_EXPORT
+DEFAULT_CLASSIFICATION_SCOPES: Mapping[str, str] = MappingProxyType(
+    {
+        "public": "rag:read",
+        "internal": "rag:read",
+        "confidential": "rag:confidential",
+        "restricted": "rag:restricted",
+    }
+)
+DEFAULT_MODEL_EXPORT: Mapping[str, bool] = MappingProxyType(
+    {
+        "public": True,
+        "internal": True,
+        "confidential": False,
+        "restricted": False,
+    }
+)
+CLASSIFICATION_SCOPES: Mapping[str, str] = DEFAULT_CLASSIFICATION_SCOPES
+MODEL_EXPORT: Mapping[str, bool] = DEFAULT_MODEL_EXPORT
 
 
 def load_classification_policy(path: Path) -> tuple[dict[str, str], dict[str, bool]]:
@@ -87,6 +93,9 @@ class SecureRag:
             self._model_export = dict(DEFAULT_MODEL_EXPORT)
 
     def write_tuple(self, user: str, relation: str, obj: str) -> None:
+        for field_name, value in (("user", user), ("relation", relation), ("obj", obj)):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{field_name} must be a non-empty string")
         with self._lock:
             self._tuples.add((user, relation, obj))
 
@@ -95,6 +104,8 @@ class SecureRag:
             self._documents[document.doc_id] = document
 
     def authorize_document(self, claims: SessionClaims, document: Document) -> None:
+        if not isinstance(document, Document):
+            raise TenantIsolationError("document is not accessible")
         if document.tenant_id != claims.tenant_id:
             raise TenantIsolationError("document is not accessible")
         allowed_reader = any(_principal_matches(entry, claims) for entry in document.readers)
@@ -115,6 +126,8 @@ class SecureRag:
             raise TenantIsolationError(f"{classification} retrieval requires {required_scope}")
 
     def retrieve(self, claims: SessionClaims, doc_id: str) -> Document:
+        if not isinstance(doc_id, str) or not doc_id.strip():
+            raise TenantIsolationError("document is not accessible")
         with self._lock:
             document = self._documents.get(doc_id)
         if document is None:
@@ -123,6 +136,8 @@ class SecureRag:
         return document
 
     def assert_model_export(self, document: Document) -> None:
+        if not isinstance(document, Document):
+            raise TenantIsolationError("document classification cannot be exported to a model")
         classification = document.classification.strip().lower()
         if not self._model_export.get(classification, False):
             raise TenantIsolationError("document classification cannot be exported to a model")

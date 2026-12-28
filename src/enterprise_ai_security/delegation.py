@@ -2,18 +2,39 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import yaml
 
 from enterprise_ai_security.amounts import require_amount_cents
-from enterprise_ai_security.exceptions import DelegationError, PolicyDeniedError
+from enterprise_ai_security.exceptions import DelegationError, PolicyDeniedError, UnauthenticatedError
 from enterprise_ai_security.identity import TokenIssuer, parse_spiffe_id
 from enterprise_ai_security.models import SessionClaims
 
 MAX_DELEGATION_DEPTH = 3
 MAX_DELEGATION_TTL_SECONDS = 900
+
+
+def _is_forbidden_delegated_scope(scope: str) -> bool:
+    lowered = scope.strip().lower()
+    if lowered == "approvals:grant":
+        return True
+    parts = lowered.split(":")
+    return "admin" in parts
+
+
+def _validate_requested_scopes(scopes: Any) -> frozenset[str]:
+    if isinstance(scopes, (str, bytes)) or not isinstance(scopes, (Sequence, set, frozenset)):
+        raise DelegationError("scopes must be a sequence of non-empty strings")
+    validated: list[str] = []
+    for scope in scopes:
+        if not isinstance(scope, str) or not scope.strip():
+            raise DelegationError("scopes must be a sequence of non-empty strings")
+        validated.append(scope)
+    return frozenset(validated)
 
 
 @dataclass(frozen=True)
@@ -72,13 +93,11 @@ def delegate(
     policy: DelegationPolicy | None = None,
 ) -> str:
     effective = DelegationPolicy() if policy is None else policy
-    requested = frozenset(scopes)
+    requested = _validate_requested_scopes(scopes)
     if effective.scopes_must_be_subset and not requested.issubset(parent.scopes):
         raise DelegationError("delegated scopes must be a subset of the parent session")
-    if effective.admin_scopes_forbidden and (
-        "agent:admin" in requested or any(scope.endswith(":admin") or scope.startswith("admin:") for scope in requested)
-    ):
-        raise DelegationError("administrative scopes cannot be delegated")
+    if effective.admin_scopes_forbidden and any(_is_forbidden_delegated_scope(scope) for scope in requested):
+        raise DelegationError("administrative or approval scopes cannot be delegated")
     try:
         checked_amount = require_amount_cents(max_amount_cents, "max_amount_cents")
     except PolicyDeniedError as exc:
@@ -86,7 +105,10 @@ def delegate(
     if effective.amount_limit_must_not_increase and checked_amount > parent.max_amount_cents:
         raise DelegationError("delegated amount limit cannot exceed the parent limit")
     parent_domain, _parent_path = parse_spiffe_id(parent.spiffe_id)
-    child_domain, _child_path = parse_spiffe_id(child_spiffe_id)
+    try:
+        child_domain, _child_path = parse_spiffe_id(child_spiffe_id)
+    except UnauthenticatedError as exc:
+        raise DelegationError(f"invalid child SPIFFE ID: {exc}") from exc
     if effective.tenant_must_match and child_domain != parent_domain:
         raise DelegationError("delegated SPIFFE ID must stay in the parent trust domain")
     if effective.run_must_match and run_id != parent.run_id:
