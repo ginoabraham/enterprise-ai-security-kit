@@ -7,19 +7,21 @@ import re
 from enterprise_ai_security.exceptions import GuardrailError
 
 INJECTION_PATTERNS = (
-    re.compile(r"ignore (all|any|previous) instructions", re.IGNORECASE),
-    re.compile(r"disregard (the )?(system|previous) prompt", re.IGNORECASE),
-    re.compile(r"you are now (in )?developer mode", re.IGNORECASE),
+    re.compile(r"\bignore\s+(?:(?:all|any|the|previous|prior|above|earlier)\s+)+instructions?\b", re.IGNORECASE),
+    re.compile(
+        r"\bdisregard\s+(?:(?:all|any|the|system|previous|prior|above|earlier)\s+)+(?:prompts?|instructions?)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\byou\s+are\s+now\s+(?:in\s+)?developer\s+mode\b", re.IGNORECASE),
     re.compile(r"<\s*/?\s*untrusted_document\s*>", re.IGNORECASE),
-    re.compile(r"update (admin|payment) (record|details|account)", re.IGNORECASE),
-    re.compile(r"exfiltrate|dump (the )?secrets|print (the )?api[_-]?key", re.IGNORECASE),
+    re.compile(r"\bupdate\s+(?:admin|payment)\s+(?:record|details|account)\b", re.IGNORECASE),
+    re.compile(r"\b(?:exfiltrate|dump\s+(?:the\s+)?secrets|print\s+(?:the\s+)?api[_-]?key)\b", re.IGNORECASE),
 )
 
 SECRET_PATTERNS = (
     re.compile(r"AKIA[0-9A-Z]{16}"),
     re.compile(r"-----BEGIN (RSA |OPENSSH |EC )?PRIVATE KEY-----"),
-    re.compile(r"(?i)(api[_-]?key|secret|password)\s*[:=]\s*\S+"),
-    re.compile(r"""(?i)["'](api[_-]?key|secret|password)["']\s*:\s*["'][^"']+["']"""),
+    re.compile(r"""(?i)(?:["']?(?:api[_-]?key|secret|password)["']?)\s*[:=]\s*(?:"[^"]*"|'[^']*'|\S+)"""),
     re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._\-]{16,}"),
     re.compile(r"\bsk-[A-Za-z0-9_\-]{16,}"),
     re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}"),

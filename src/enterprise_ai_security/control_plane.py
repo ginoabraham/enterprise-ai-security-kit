@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -26,7 +26,7 @@ from enterprise_ai_security.model_gateway import MockModel, ModelGateway
 from enterprise_ai_security.models import Decision, SessionClaims, ToolCall
 from enterprise_ai_security.policy import ApprovalPolicy, PolicyEngine, load_approval_policy, load_policy
 from enterprise_ai_security.rag import Document, SecureRag
-from enterprise_ai_security.sandbox import ExecutionSandbox
+from enterprise_ai_security.sandbox import ExecutionSandbox, validate_argv
 
 ToolHandler = Callable[[SessionClaims, dict[str, Any]], Any]
 
@@ -48,8 +48,37 @@ class ApprovalRecord:
     used: bool = False
 
 
+def _ensure_strict_json_keys(value: Any, active: set[int]) -> None:
+    if isinstance(value, dict):
+        obj_id = id(value)
+        if obj_id in active:
+            raise PolicyDeniedError("tool arguments must not be cyclic")
+        active.add(obj_id)
+        try:
+            for key, item in value.items():
+                if not isinstance(key, str):
+                    raise PolicyDeniedError("tool argument keys must be strings")
+                _ensure_strict_json_keys(item, active)
+        finally:
+            active.remove(obj_id)
+    elif isinstance(value, (list, tuple)):
+        obj_id = id(value)
+        if obj_id in active:
+            raise PolicyDeniedError("tool arguments must not be cyclic")
+        active.add(obj_id)
+        try:
+            for item in value:
+                _ensure_strict_json_keys(item, active)
+        finally:
+            active.remove(obj_id)
+
+
 def _args_hash(arguments: dict[str, Any]) -> str:
-    encoded = json.dumps(arguments, sort_keys=True, separators=(",", ":"), default=str)
+    _ensure_strict_json_keys(arguments, set())
+    try:
+        encoded = json.dumps(arguments, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise PolicyDeniedError("tool arguments must be strictly JSON-serializable") from exc
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
@@ -132,32 +161,42 @@ class ControlPlane:
         approver_token: str,
         call: ToolCall,
     ) -> None:
-        if not isinstance(approval_id, str) or not approval_id.strip():
-            raise PolicyDeniedError("approval_id must be a non-empty string")
-        claims = self.issuer.verify(token)
-        approver_claims = self.issuer.verify(approver_token)
-        if approver_claims.tenant_id != claims.tenant_id:
-            raise TenantIsolationError("approver must belong to the same tenant")
-        if approver_claims.subject == claims.subject or approver_claims.agent_id == claims.agent_id:
-            raise PolicyDeniedError("self-approval is denied")
-        if "approvals:grant" not in approver_claims.scopes:
-            raise ScopeViolationError("approver token requires approvals:grant scope")
-        amount = bound_amount_cents(call.amount_cents, call.arguments)
-        with self._approval_lock:
-            if approval_id in self._approvals:
-                raise PolicyDeniedError("approval_id already exists")
-            self._approvals[approval_id] = ApprovalRecord(
-                approval_id=approval_id,
-                tool=call.name,
-                actor=claims.agent_id,
-                subject=claims.subject,
-                tenant_id=claims.tenant_id,
-                run_id=claims.run_id,
-                approver=approver_claims.subject,
-                amount_cents=amount,
-                args_hash=_args_hash(call.arguments),
-                expires_at=self.issuer.now() + self._approval_ttl_seconds,
-            )
+        claims: SessionClaims | None = None
+        try:
+            self.breaker.check()
+            if not isinstance(approval_id, str) or not approval_id.strip():
+                raise PolicyDeniedError("approval_id must be a non-empty string")
+            claims = self.issuer.verify(token)
+            approver_claims = self.issuer.verify(approver_token)
+            if approver_claims.tenant_id != claims.tenant_id:
+                raise TenantIsolationError("approver must belong to the same tenant")
+            if approver_claims.subject == claims.subject or approver_claims.agent_id == claims.agent_id:
+                raise PolicyDeniedError("self-approval is denied")
+            if "approvals:grant" not in approver_claims.scopes:
+                raise ScopeViolationError("approver token requires approvals:grant scope")
+            tool_policy = self.policy.tool_policy(call.name)
+            if tool_policy.admin:
+                raise PolicyDeniedError("administrative tools cannot be approved for agent sessions")
+            amount = bound_amount_cents(call.amount_cents, call.arguments)
+            args_digest = _args_hash(call.arguments)
+            with self._approval_lock:
+                if approval_id in self._approvals:
+                    raise PolicyDeniedError("approval_id already exists")
+                self._approvals[approval_id] = ApprovalRecord(
+                    approval_id=approval_id,
+                    tool=call.name,
+                    actor=claims.agent_id,
+                    subject=claims.subject,
+                    tenant_id=claims.tenant_id,
+                    run_id=claims.run_id,
+                    approver=approver_claims.subject,
+                    amount_cents=amount,
+                    args_hash=args_digest,
+                    expires_at=self.issuer.now() + self._approval_ttl_seconds,
+                )
+        except SecurityError as exc:
+            self._deny(claims=claims, action="approval.grant", error=exc)
+            raise
         self._audit(
             claims=claims,
             action="approval.grant",
@@ -333,13 +372,27 @@ class ControlPlane:
     def run_command(
         self,
         token: str,
-        argv: list[str],
+        argv: Sequence[str],
         *,
         tool_name: str = "run_command",
         cwd: Path | None = None,
         approval_id: str | None = None,
     ) -> str:
-        call = ToolCall(name=tool_name, arguments={"argv": list(argv)})
+        claims: SessionClaims | None = None
+        try:
+            validated_argv = validate_argv(argv)
+            resolved_cwd = self.sandbox.validate_cwd(cwd)
+        except SecurityError as exc:
+            try:
+                claims = self.issuer.verify(token)
+            except SecurityError:
+                claims = None
+            self._deny(claims=claims, action=tool_name, error=exc)
+            raise
+        arguments: dict[str, Any] = {"argv": validated_argv}
+        if resolved_cwd is not None:
+            arguments["cwd"] = str(resolved_cwd)
+        call = ToolCall(name=tool_name, arguments=arguments)
         decision, claims, _handler = self._authorize_tool_internal(
             token,
             call,
@@ -354,9 +407,9 @@ class ControlPlane:
             raise PolicyDeniedError(decision.reason, code=decision.code)
         assert claims is not None
         try:
-            output = self.sandbox.run(list(argv), cwd=cwd)
+            output = self.sandbox.run(validated_argv, cwd=resolved_cwd)
         except SecurityError as exc:
-            self.breaker.record_failure()
+            self.breaker.release_probe()
             self._deny(claims=claims, action=tool_name, error=exc)
             raise
         except Exception:
@@ -396,8 +449,7 @@ class ControlPlane:
                 raise PolicyDeniedError("pass either untrusted_document or document, not both")
             document_text = untrusted_document
             if document is not None:
-                if document.tenant_id != claims.tenant_id:
-                    raise TenantIsolationError("cross-tenant document export is denied")
+                self.rag.authorize_document(claims, document)
                 self.rag.assert_model_export(document)
                 document_text = document.body
             output = self.models.complete(

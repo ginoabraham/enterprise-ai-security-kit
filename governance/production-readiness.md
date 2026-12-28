@@ -10,5 +10,5 @@ Do not treat the local runtime as production-ready until these are true:
 - Model identifiers are allowlisted.
 - Audit events are stored off the agent host.
 - Security tests and the release gate run in CI.
-- Upstream packages are pinned and reviewed for license, advisories, and data handling.
+- Upstream packages are pinned (e.g., via a hashed lockfile) and reviewed for license, advisories, and data handling.
 - A human approval path exists for high-impact actions.

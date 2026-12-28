@@ -6,7 +6,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypeVar
 
-from enterprise_ai_security.amounts import require_amount_cents
 from enterprise_ai_security.control_plane import ControlPlane
 from enterprise_ai_security.identity import TokenIssuer
 from enterprise_ai_security.models import ToolCall
@@ -14,38 +13,93 @@ from enterprise_ai_security.models import ToolCall
 F = TypeVar("F", bound=Callable[..., Any])
 
 
+class GovernedTool:
+    """Callable wrapper bound to a ControlPlane with explicit approval/token support."""
+
+    def __init__(
+        self,
+        *,
+        name: str,
+        plane: ControlPlane,
+        token: str | None,
+        token_provider: Callable[[], str] | None,
+        approval_id: str | None,
+    ) -> None:
+        self.__name__ = f"governed_{name}"
+        self.tool_name = name
+        self.control_plane = plane
+        self._token = token
+        self._token_provider = token_provider
+        self._approval_id = approval_id
+
+    def _resolve_token(self, override: str | None) -> str:
+        if override is not None:
+            return override
+        if self._token_provider is not None:
+            return self._token_provider()
+        if self._token is not None:
+            return self._token
+        raise ValueError("a session token or token_provider is required")
+
+    def invoke(
+        self,
+        arguments: dict[str, Any],
+        *,
+        token: str | None = None,
+        approval_id: str | None = None,
+    ) -> Any:
+        call = ToolCall(
+            name=self.tool_name,
+            arguments=arguments,
+            amount_cents=arguments.get("amount_cents"),
+        )
+        effective_approval = self._approval_id if approval_id is None else approval_id
+        _decision, result = self.control_plane.invoke_tool(
+            self._resolve_token(token),
+            call,
+            approval_id=effective_approval,
+        )
+        return result
+
+    def __call__(self, **kwargs: Any) -> Any:
+        return self.invoke(kwargs)
+
+
 def govern(
     tool: F,
     *,
-    policy: str | Path,
-    issuer: TokenIssuer,
-    token: str,
+    policy: str | Path | None = None,
+    issuer: TokenIssuer | None = None,
+    token: str | None = None,
     tool_name: str | None = None,
-) -> Callable[..., Any]:
+    plane: ControlPlane | None = None,
+    token_provider: Callable[[], str] | None = None,
+    approval_id: str | None = None,
+) -> GovernedTool:
     """Wrap a tool so every call is authorized before execution.
 
     This is the kit's native wrapper. If Microsoft Agent Governance Toolkit
     is installed, `adapters.agt.govern_with_agt` can apply that engine
     instead. The native path does not import AGT.
     """
-    plane = ControlPlane(policy_path=Path(policy), issuer=issuer)
+    if plane is None:
+        if policy is None or issuer is None:
+            raise ValueError("provide either plane or both policy and issuer")
+        active_plane = ControlPlane(policy_path=Path(policy), issuer=issuer)
+    else:
+        active_plane = plane
+    if token is None and token_provider is None:
+        raise ValueError("provide either token or token_provider")
     name = tool_name or getattr(tool, "__name__", "anonymous_tool")
 
     def handler(_claims: Any, arguments: dict[str, Any]) -> Any:
         return tool(**arguments)
 
-    plane.register_tool(name, handler)
-
-    def wrapped(**kwargs: Any) -> Any:
-        amount = kwargs.get("amount_cents")
-        checked_amount = None if amount is None else require_amount_cents(amount)
-        call = ToolCall(
-            name=name,
-            arguments=kwargs,
-            amount_cents=checked_amount,
-        )
-        _decision, result = plane.invoke_tool(token, call)
-        return result
-
-    wrapped.__name__ = f"governed_{name}"
-    return wrapped
+    active_plane.register_tool(name, handler)
+    return GovernedTool(
+        name=name,
+        plane=active_plane,
+        token=token,
+        token_provider=token_provider,
+        approval_id=approval_id,
+    )

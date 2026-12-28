@@ -360,21 +360,21 @@ def test_half_open_breaker_does_not_wedge_across_control_plane_paths(issuer) -> 
     )
 
     # Unexpected model backend failure during half-open re-opens rather than wedging.
-    breaker.record_failure()
-    clock.value += 5.0
-    original_model = plane.models._model  # noqa: SLF001
-
     def boom(_prompt: str) -> str:
         raise RuntimeError("backend outage")
 
-    plane.models._model = boom  # noqa: SLF001
+    failing_clock = _FakeClock(start=200.0)
+    failing_breaker = CircuitBreaker(failure_threshold=1, reset_seconds=5, clock=failing_clock)
+    failing_plane = ControlPlane(policy_path=POLICY, issuer=issuer, breaker=failing_breaker, model=boom)
+    failing_breaker.record_failure()
+    failing_clock.value += 5.0
     with pytest.raises(RuntimeError):
-        plane.complete(token, model_id="mock", user_text="hello")
+        failing_plane.complete(token, model_id="mock", user_text="hello")
     with pytest.raises(KillSwitchError):
-        plane.complete(token, model_id="mock", user_text="blocked-until-reset")
-    plane.models._model = original_model  # noqa: SLF001
-    clock.value += 5.0
-    assert plane.complete(token, model_id="mock", user_text="recovered").startswith("mock-completion:")
+        failing_plane.complete(token, model_id="mock", user_text="blocked-until-reset")
+    recovered_plane = ControlPlane(policy_path=POLICY, issuer=issuer, breaker=failing_breaker)
+    failing_clock.value += 5.0
+    assert recovered_plane.complete(token, model_id="mock", user_text="recovered").startswith("mock-completion:")
 
 
 def test_retrieve_for_model_preserves_classification_denial(plane, issuer) -> None:

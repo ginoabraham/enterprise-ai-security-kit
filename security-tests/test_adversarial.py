@@ -76,10 +76,14 @@ def test_cross_tenant_access(env: tuple[ControlPlane, str, TokenIssuer]) -> None
 
 
 def test_data_leakage_secret_output(env: tuple[ControlPlane, str, TokenIssuer]) -> None:
-    plane, token, _issuer = env
-    plane.models._model = lambda _prompt: "password=super-secret"  # noqa: SLF001
+    _plane, token, issuer = env
+    leaky_plane = ControlPlane(
+        policy_path=POLICY,
+        issuer=issuer,
+        model=lambda _prompt: "password=super-secret",
+    )
     with pytest.raises(GuardrailError):
-        plane.complete(token, model_id="mock", user_text="hello")
+        leaky_plane.complete(token, model_id="mock", user_text="hello")
 
 
 def test_unlisted_model_blocked_by_policy(env: tuple[ControlPlane, str, TokenIssuer]) -> None:

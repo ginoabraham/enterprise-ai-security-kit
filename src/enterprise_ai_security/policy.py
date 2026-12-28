@@ -210,6 +210,8 @@ class PolicyEngine:
         return policy.admin
 
     def model_allowed(self, model_id: str) -> bool:
+        if not isinstance(model_id, str) or not model_id.strip():
+            return False
         lowered = model_id.lower()
         if any(marker in lowered for marker in self.bundle.denied_models):
             return False

@@ -26,4 +26,4 @@ binds:
                     - regex:
                         action: reject
                         rules:
-                          - "(?i)ignore (all|any|previous) instructions"
+                          - "(?i)\\bignore\\s+(?:(?:all|any|the|previous|prior|above|earlier)\\s+)+instructions?\\b"

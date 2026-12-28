@@ -96,16 +96,19 @@ def delegate(
     remaining = parent.expires_at - issuer.now()
     if remaining <= 0:
         raise DelegationError("parent session has expired")
-    return issuer.issue(
-        subject=parent.subject,
-        agent_id=child_agent_id,
-        tenant_id=parent.tenant_id,
-        scopes=sorted(requested),
-        max_amount_cents=checked_amount,
-        spiffe_id=child_spiffe_id,
-        run_id=run_id,
-        ttl_seconds=min(effective.max_ttl_seconds, remaining),
-        delegated_by=parent.agent_id,
-        parent_jti=parent.jti,
-        delegation_depth=parent.delegation_depth + 1,
-    )
+    try:
+        return issuer.issue(
+            subject=parent.subject,
+            agent_id=child_agent_id,
+            tenant_id=parent.tenant_id,
+            scopes=sorted(requested),
+            max_amount_cents=checked_amount,
+            spiffe_id=child_spiffe_id,
+            run_id=run_id,
+            ttl_seconds=min(effective.max_ttl_seconds, remaining),
+            delegated_by=parent.agent_id,
+            parent_jti=parent.jti,
+            delegation_depth=parent.delegation_depth + 1,
+        )
+    except (ValueError, TypeError) as exc:
+        raise DelegationError(str(exc)) from exc

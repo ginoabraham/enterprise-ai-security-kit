@@ -21,6 +21,12 @@ class ModelGateway:
         self._model = model or default_mock_model
 
     def complete(self, *, model_id: str, user_text: str, untrusted_document: str | None = None) -> str:
+        """Complete a prompt after allowlist and deterministic guardrail checks.
+
+        Note: `user_text` is scanned with `inspect_untrusted()` by default to
+        fail closed against direct injection attempts, which can false-positive
+        on benign meta-discussions containing injection phrases.
+        """
         if not self._policy.model_allowed(model_id):
             raise ModelDeniedError(f"model {model_id} is denied")
         inspect_untrusted(user_text)

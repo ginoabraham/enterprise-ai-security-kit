@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -50,6 +51,16 @@ def load_classification_policy(path: Path) -> tuple[dict[str, str], dict[str, bo
     return scopes, model_export
 
 
+def _principal_matches(entry: str, claims: SessionClaims) -> bool:
+    if entry.startswith("user:"):
+        return entry == f"user:{claims.subject}"
+    if entry.startswith("agent:"):
+        return entry == f"agent:{claims.agent_id}"
+    # Unprefixed legacy entries bind strictly to the subject so an agent_id
+    # cannot collide with another user's subject identifier.
+    return entry == claims.subject
+
+
 @dataclass(frozen=True)
 class Document:
     doc_id: str
@@ -66,6 +77,7 @@ class SecureRag:
         *,
         classification_policy_path: Path | None = None,
     ) -> None:
+        self._lock = threading.Lock()
         self._documents = {doc.doc_id: doc for doc in documents or []}
         self._tuples: set[tuple[str, str, str]] = set()
         if classification_policy_path is not None:
@@ -75,21 +87,24 @@ class SecureRag:
             self._model_export = dict(DEFAULT_MODEL_EXPORT)
 
     def write_tuple(self, user: str, relation: str, obj: str) -> None:
-        self._tuples.add((user, relation, obj))
+        with self._lock:
+            self._tuples.add((user, relation, obj))
 
     def add(self, document: Document) -> None:
-        self._documents[document.doc_id] = document
+        with self._lock:
+            self._documents[document.doc_id] = document
 
-    def retrieve(self, claims: SessionClaims, doc_id: str) -> Document:
-        document = self._documents.get(doc_id)
-        if document is None or document.tenant_id != claims.tenant_id:
+    def authorize_document(self, claims: SessionClaims, document: Document) -> None:
+        if document.tenant_id != claims.tenant_id:
             raise TenantIsolationError("document is not accessible")
-        allowed_reader = claims.subject in document.readers or claims.agent_id in document.readers
-        tuple_allowed = (claims.subject, "reader", f"document:{doc_id}") in self._tuples or (
-            claims.agent_id,
-            "reader",
-            f"document:{doc_id}",
-        ) in self._tuples
+        allowed_reader = any(_principal_matches(entry, claims) for entry in document.readers)
+        target = f"document:{document.doc_id}"
+        with self._lock:
+            tuple_allowed = (
+                (claims.subject, "reader", target) in self._tuples
+                or (f"user:{claims.subject}", "reader", target) in self._tuples
+                or (f"agent:{claims.agent_id}", "reader", target) in self._tuples
+            )
         if not allowed_reader and not tuple_allowed:
             raise TenantIsolationError("document is not accessible")
         classification = document.classification.strip().lower()
@@ -98,6 +113,13 @@ class SecureRag:
             raise TenantIsolationError("document classification is not recognized")
         if required_scope not in claims.scopes:
             raise TenantIsolationError(f"{classification} retrieval requires {required_scope}")
+
+    def retrieve(self, claims: SessionClaims, doc_id: str) -> Document:
+        with self._lock:
+            document = self._documents.get(doc_id)
+        if document is None:
+            raise TenantIsolationError("document is not accessible")
+        self.authorize_document(claims, document)
         return document
 
     def assert_model_export(self, document: Document) -> None:

@@ -12,5 +12,5 @@ session, policy, and audit path.
 | Administrative tools denied | `admin: true` tools |
 | Untrusted document tags | `guardrails.wrap_untrusted` |
 | Independent verification | Release gate and policy checks |
-| Human approval hold | `ask` disposition |
+| Human approval hold | `ask` disposition + `ControlPlane.approve()` with distinct `approver_token` (`approvals:grant`) |
 | Prompt-injection scenario | `security-tests/prompt-injection` |

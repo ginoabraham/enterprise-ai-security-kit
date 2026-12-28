@@ -25,17 +25,21 @@ readiness.
      `plane.run_command()` or `ExecutionSandbox.run()`.
    - Opt in by adding `run_command` (or a custom `tool_name`) with explicit
      `scopes` and `allowed_arguments: [argv]` in `policies/tool-allowlist.yaml`.
-   - Set a positive integer `timeout_seconds`.
+   - Set a positive integer `timeout_seconds`, configure `allowed_cwds`
+     before passing `cwd` (otherwise `cwd` overrides fail closed), and pass
+     `argv` as a list or tuple of strings. `ExecutionSandbox` scrubs
+     inherited environment variables down to sanitized `PATH` and locale keys.
 3. **Verify kill-switch and circuit-breaker behavior.**
    - Engaging `plane.breaker.kill()` (or setting `kill_switch: true` in
-     `tool-allowlist.yaml`) must block `authorize_tool`, `invoke_tool`,
-     `run_command`, `complete`, `retrieve`, `retrieve_for_model`, and
-     `delegate_session` with `KillSwitchError`.
+     `tool-allowlist.yaml`) must block `approve`, `authorize_tool`,
+     `invoke_tool`, `run_command`, `complete`, `retrieve`,
+     `retrieve_for_model`, and `delegate_session` with `KillSwitchError`.
    - Under transient outages, confirm half-open state admits a single probe:
      - backend/handler success closes the breaker (`record_success()`),
-     - backend/handler failure re-opens it (`record_failure()`),
-     - `SecurityError` or `ask` exits call `release_probe()` so the breaker
-       never wedges closed.
+     - unexpected backend/handler failure re-opens it (`record_failure()`),
+     - `SecurityError` (including `SandboxError`) or `ask` exits call
+       `release_probe()` so the breaker never wedges closed and attacker
+       probing cannot trip it globally.
    - Dry-run `authorize_tool()` uses `breaker.check()` and must not acquire
      the probe.
 4. **Run an incident-response drill.** Follow
