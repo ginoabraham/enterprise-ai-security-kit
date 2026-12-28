@@ -8,12 +8,32 @@ import json
 import threading
 import time
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Any
 
 
+def _freeze(value: Any) -> Any:
+    if isinstance(value, dict):
+        return MappingProxyType({key: _freeze(val) for key, val in value.items()})
+    if isinstance(value, list):
+        return tuple(_freeze(item) for item in value)
+    if isinstance(value, Mapping):
+        return MappingProxyType({key: _freeze(val) for key, val in value.items()})
+    return value
+
+
+def _thaw(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {key: _thaw(val) for key, val in value.items()}
+    if isinstance(value, tuple):
+        return [_thaw(item) for item in value]
+    return value
+
+
 def _canonical(payload: dict[str, Any]) -> str:
-    return json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+    return json.dumps(_thaw(payload), sort_keys=True, separators=(",", ":"), default=str)
 
 
 @dataclass(frozen=True)
@@ -27,7 +47,7 @@ class AuditEvent:
     subject: str
     spiffe_id: str
     run_id: str
-    details: dict[str, Any]
+    details: Mapping[str, Any]
     prev_hash: str
     event_hash: str
 
@@ -51,7 +71,7 @@ class AuditLog:
         spiffe_id: str = "",
         run_id: str = "",
     ) -> AuditEvent:
-        frozen_details = copy.deepcopy(details)
+        frozen_details = _freeze(copy.deepcopy(details))
         with self._lock:
             prev_hash = self._events[-1].event_hash if self._events else "0" * 64
             event_id = str(uuid.uuid4())

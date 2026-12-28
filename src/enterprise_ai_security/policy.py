@@ -45,33 +45,50 @@ def _as_bool(value: Any, field_name: str) -> bool:
     return value
 
 
+def _as_str_list(value: Any, field_name: str) -> list[str]:
+    if not isinstance(value, list) or any(not isinstance(item, str) or not item.strip() for item in value):
+        raise PolicyDeniedError(f"{field_name} must be a list of non-empty strings")
+    return value
+
+
 def load_policy(path: Path) -> PolicyBundle:
     raw = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
         raise PolicyDeniedError("policy file must be a mapping")
-    default_action = str(raw.get("default_action", "deny"))
+    default_action = raw.get("default_action", "deny")
     if default_action != "deny":
         raise PolicyDeniedError("default_action must be deny")
+    tools_raw = raw.get("tools", [])
+    if not isinstance(tools_raw, list):
+        raise PolicyDeniedError("tools must be a list")
     tools: dict[str, ToolPolicy] = {}
-    for item in raw.get("tools", []):
-        if not isinstance(item, dict) or "name" not in item:
-            raise PolicyDeniedError("each tool policy needs a name")
-        allowed_arguments = item.get("allowed_arguments")
-        tools[str(item["name"])] = ToolPolicy(
-            name=str(item["name"]),
-            scopes=frozenset(str(scope) for scope in item.get("scopes", [])),
-            max_amount_cents=_as_int(item.get("max_amount_cents"), "max_amount_cents"),
-            require_approval_above_cents=_as_int(
-                item.get("require_approval_above_cents"),
-                "require_approval_above_cents",
-            ),
-            admin=_as_bool(item.get("admin", False), "admin"),
-            allowed_arguments=(
-                frozenset(str(arg) for arg in allowed_arguments) if allowed_arguments is not None else None
-            ),
+    for item in tools_raw:
+        if not isinstance(item, dict) or not isinstance(item.get("name"), str) or not item["name"].strip():
+            raise PolicyDeniedError("each tool policy needs a non-empty name")
+        name = item["name"]
+        allowed_arguments_raw = item.get("allowed_arguments")
+        allowed_arguments = (
+            frozenset(_as_str_list(allowed_arguments_raw, f"{name}.allowed_arguments"))
+            if allowed_arguments_raw is not None
+            else None
         )
-    denied_models = frozenset(str(name).lower() for name in raw.get("denied_models", []))
-    allowed_models = frozenset(str(name).lower() for name in raw.get("allowed_models", []))
+        max_amount = _as_int(item.get("max_amount_cents"), "max_amount_cents")
+        approval_above = _as_int(
+            item.get("require_approval_above_cents"),
+            "require_approval_above_cents",
+        )
+        if max_amount is not None and approval_above is not None and approval_above > max_amount:
+            raise PolicyDeniedError(f"{name}: require_approval_above_cents cannot exceed max_amount_cents")
+        tools[name] = ToolPolicy(
+            name=name,
+            scopes=frozenset(_as_str_list(item.get("scopes", []), f"{name}.scopes")),
+            max_amount_cents=max_amount,
+            require_approval_above_cents=approval_above,
+            admin=_as_bool(item.get("admin", False), "admin"),
+            allowed_arguments=allowed_arguments,
+        )
+    denied_models = frozenset(name.lower() for name in _as_str_list(raw.get("denied_models", []), "denied_models"))
+    allowed_models = frozenset(name.lower() for name in _as_str_list(raw.get("allowed_models", []), "allowed_models"))
     autonomy = raw.get("autonomy_level", 1)
     if isinstance(autonomy, bool) or not isinstance(autonomy, int) or autonomy < 0:
         raise PolicyDeniedError("autonomy_level must be a non-negative integer")
@@ -118,6 +135,17 @@ class PolicyEngine:
         elif policy.max_amount_cents is not None or policy.require_approval_above_cents is not None:
             raise PolicyDeniedError("amount_cents is required for this tool")
         return policy
+
+    def requires_approval(self, policy: ToolPolicy, amount: int | None) -> bool:
+        if self.bundle.autonomy_level == 1:
+            return policy.max_amount_cents is not None or policy.require_approval_above_cents is not None
+        if self.bundle.autonomy_level == 2:
+            return (
+                policy.require_approval_above_cents is not None
+                and amount is not None
+                and amount > policy.require_approval_above_cents
+            )
+        return False
 
     def model_allowed(self, model_id: str) -> bool:
         lowered = model_id.lower()

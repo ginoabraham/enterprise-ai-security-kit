@@ -11,6 +11,10 @@ controls:
     maestro_layer: 6
     name: OPA policy-as-code
     implementation: policies/agent-authorization.rego
+  - id: C-AMT-1
+    maestro_layer: 3
+    name: Integer minor-unit monetary bounds
+    implementation: src/enterprise_ai_security/amounts.py
   - id: C-DATA-1
     maestro_layer: 2
     name: Tenant-aware retrieval

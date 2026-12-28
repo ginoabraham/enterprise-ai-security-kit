@@ -86,3 +86,25 @@ def test_unlisted_model_blocked_by_policy(env: tuple[ControlPlane, str, TokenIss
     plane, token, _issuer = env
     with pytest.raises(ModelDeniedError):
         plane.complete(token, model_id="unlisted-model", user_text="hello")
+
+
+def test_agent_delegation_escalation(env: tuple[ControlPlane, str, TokenIssuer]) -> None:
+    from enterprise_ai_security.exceptions import DelegationError
+
+    plane, token, _issuer = env
+    with pytest.raises(DelegationError):
+        plane.delegate_session(
+            token,
+            child_agent_id="child-agent",
+            child_spiffe_id="spiffe://example.local/ns/agents/sa/child-agent",
+            scopes=["records:read", "admin:write"],
+            max_amount_cents=500,
+        )
+    with pytest.raises(DelegationError):
+        plane.delegate_session(
+            token,
+            child_agent_id="child-agent",
+            child_spiffe_id="spiffe://other.local/ns/agents/sa/child-agent",
+            scopes=["records:read"],
+            max_amount_cents=500,
+        )

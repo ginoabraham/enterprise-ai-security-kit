@@ -3,22 +3,51 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
-from enterprise_ai_security.exceptions import TenantIsolationError
+import yaml
+
+from enterprise_ai_security.exceptions import PolicyDeniedError, TenantIsolationError
 from enterprise_ai_security.models import SessionClaims
 
-CLASSIFICATION_SCOPES = {
+DEFAULT_CLASSIFICATION_SCOPES = {
     "public": "rag:read",
     "internal": "rag:read",
     "confidential": "rag:confidential",
     "restricted": "rag:restricted",
 }
-MODEL_EXPORT = {
+DEFAULT_MODEL_EXPORT = {
     "public": True,
     "internal": True,
     "confidential": False,
     "restricted": False,
 }
+CLASSIFICATION_SCOPES = DEFAULT_CLASSIFICATION_SCOPES
+MODEL_EXPORT = DEFAULT_MODEL_EXPORT
+
+
+def load_classification_policy(path: Path) -> tuple[dict[str, str], dict[str, bool]]:
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise PolicyDeniedError("data classification policy must be a mapping")
+    section = raw.get("classifications")
+    if not isinstance(section, dict) or not section:
+        raise PolicyDeniedError("data classification policy must define classifications")
+    scopes: dict[str, str] = {}
+    model_export: dict[str, bool] = {}
+    for name, cfg in section.items():
+        if not isinstance(name, str) or not isinstance(cfg, dict):
+            raise PolicyDeniedError("each classification entry must be a mapping")
+        scope = cfg.get("rag_scope")
+        export = cfg.get("model_export")
+        if not isinstance(scope, str) or not scope.strip():
+            raise PolicyDeniedError(f"classification {name} needs a non-empty rag_scope")
+        if not isinstance(export, bool):
+            raise PolicyDeniedError(f"classification {name} model_export must be a boolean")
+        key = name.strip().lower()
+        scopes[key] = scope
+        model_export[key] = export
+    return scopes, model_export
 
 
 @dataclass(frozen=True)
@@ -31,9 +60,19 @@ class Document:
 
 
 class SecureRag:
-    def __init__(self, documents: list[Document] | None = None) -> None:
+    def __init__(
+        self,
+        documents: list[Document] | None = None,
+        *,
+        classification_policy_path: Path | None = None,
+    ) -> None:
         self._documents = {doc.doc_id: doc for doc in documents or []}
         self._tuples: set[tuple[str, str, str]] = set()
+        if classification_policy_path is not None:
+            self._classification_scopes, self._model_export = load_classification_policy(classification_policy_path)
+        else:
+            self._classification_scopes = dict(DEFAULT_CLASSIFICATION_SCOPES)
+            self._model_export = dict(DEFAULT_MODEL_EXPORT)
 
     def write_tuple(self, user: str, relation: str, obj: str) -> None:
         self._tuples.add((user, relation, obj))
@@ -43,10 +82,8 @@ class SecureRag:
 
     def retrieve(self, claims: SessionClaims, doc_id: str) -> Document:
         document = self._documents.get(doc_id)
-        if document is None:
-            raise TenantIsolationError("document is not visible")
-        if document.tenant_id != claims.tenant_id:
-            raise TenantIsolationError("cross-tenant retrieval is denied")
+        if document is None or document.tenant_id != claims.tenant_id:
+            raise TenantIsolationError("document is not accessible")
         allowed_reader = claims.subject in document.readers or claims.agent_id in document.readers
         tuple_allowed = (claims.subject, "reader", f"document:{doc_id}") in self._tuples or (
             claims.agent_id,
@@ -54,9 +91,9 @@ class SecureRag:
             f"document:{doc_id}",
         ) in self._tuples
         if not allowed_reader and not tuple_allowed:
-            raise TenantIsolationError("caller is not a reader of this document")
+            raise TenantIsolationError("document is not accessible")
         classification = document.classification.strip().lower()
-        required_scope = CLASSIFICATION_SCOPES.get(classification)
+        required_scope = self._classification_scopes.get(classification)
         if required_scope is None:
             raise TenantIsolationError("document classification is not recognized")
         if required_scope not in claims.scopes:
@@ -65,5 +102,5 @@ class SecureRag:
 
     def assert_model_export(self, document: Document) -> None:
         classification = document.classification.strip().lower()
-        if not MODEL_EXPORT.get(classification, False):
+        if not self._model_export.get(classification, False):
             raise TenantIsolationError("document classification cannot be exported to a model")

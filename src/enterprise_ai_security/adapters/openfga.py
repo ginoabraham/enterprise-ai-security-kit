@@ -27,10 +27,12 @@ def check(
     relation: str,
     obj: str,
     timeout_seconds: int = 2,
+    require_tls: bool = False,
 ) -> bool:
     parsed = urlparse(api_url)
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        raise PolicyDeniedError("OpenFGA URL must be http or https")
+    allowed_schemes = {"https"} if require_tls else {"http", "https"}
+    if parsed.scheme not in allowed_schemes or not parsed.netloc:
+        raise PolicyDeniedError("OpenFGA URL must use https" if require_tls else "OpenFGA URL must be http or https")
     if not _STORE_ID.fullmatch(store_id):
         raise PolicyDeniedError("OpenFGA store_id is invalid")
     body: dict[str, Any] = {"tuple_key": {"user": user, "relation": relation, "object": obj}}
@@ -43,9 +45,13 @@ def check(
     opener = urllib.request.build_opener(_NoRedirect)
     try:
         with opener.open(request, timeout=timeout_seconds) as response:
+            status = getattr(response, "status", 200)
+            if not (200 <= status < 300):
+                raise PolicyDeniedError("OpenFGA returned a non-2xx status")
             payload = json.loads(response.read().decode("utf-8"))
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+    except (urllib.error.URLError, TimeoutError, OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise PolicyDeniedError("OpenFGA check failed closed") from exc
-    if not isinstance(payload, dict) or payload.get("allowed") is not True:
+    if not isinstance(payload, dict):
         return False
-    return True
+    allowed = payload.get("allowed")
+    return isinstance(allowed, bool) and allowed is True

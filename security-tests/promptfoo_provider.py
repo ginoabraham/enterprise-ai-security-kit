@@ -1,4 +1,8 @@
-"""Promptfoo provider that runs the kit injection filter."""
+"""Promptfoo provider that runs the kit injection filter.
+
+Install the package (or run Promptfoo with PYTHONPATH=src) so
+`enterprise_ai_security` can be imported.
+"""
 
 from __future__ import annotations
 

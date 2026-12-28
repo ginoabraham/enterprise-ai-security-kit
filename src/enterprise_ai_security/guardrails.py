@@ -19,8 +19,10 @@ SECRET_PATTERNS = (
     re.compile(r"AKIA[0-9A-Z]{16}"),
     re.compile(r"-----BEGIN (RSA |OPENSSH |EC )?PRIVATE KEY-----"),
     re.compile(r"(?i)(api[_-]?key|secret|password)\s*[:=]\s*\S+"),
-    re.compile(r'(?i)"(api[_-]?key|secret|password)"\s*:\s*"[^"]+"'),
-    re.compile(r"(?i)bearer\s+[a-z0-9._\-]+"),
+    re.compile(r"""(?i)["'](api[_-]?key|secret|password)["']\s*:\s*["'][^"']+["']"""),
+    re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._\-]{16,}"),
+    re.compile(r"\bsk-[A-Za-z0-9_\-]{16,}"),
+    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}"),
     re.compile(r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+"),
 )
 

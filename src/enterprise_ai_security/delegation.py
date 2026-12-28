@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import time
-
 from enterprise_ai_security.amounts import require_amount_cents
 from enterprise_ai_security.exceptions import DelegationError, PolicyDeniedError
 from enterprise_ai_security.identity import TokenIssuer, parse_spiffe_id
@@ -43,7 +41,7 @@ def delegate(
         raise DelegationError("delegation must stay inside the parent run")
     if parent.delegation_depth >= MAX_DELEGATION_DEPTH:
         raise DelegationError("delegation depth limit reached")
-    remaining = parent.expires_at - int(time.time())
+    remaining = parent.expires_at - issuer.now()
     if remaining <= 0:
         raise DelegationError("parent session has expired")
     return issuer.issue(

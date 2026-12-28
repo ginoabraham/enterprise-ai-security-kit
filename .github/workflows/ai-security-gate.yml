@@ -30,10 +30,18 @@ jobs:
           python -m bandit -q -r src -ll
       - name: Check Rego policy
         run: |
-          curl -fsSL -o /tmp/opa https://openpolicyagent.org/downloads/latest/opa_linux_amd64_static
+          OPA_VERSION="v1.23.3"
+          OPA_SHA256="eb9f15fa31dcef64b0becae753dbd3e27ec6fe7641748614d4ea7903af50bd1c"
+          curl -fsSL -o /tmp/opa "https://github.com/open-policy-agent/opa/releases/download/${OPA_VERSION}/opa_linux_amd64_static"
+          echo "${OPA_SHA256}  /tmp/opa" | sha256sum -c -
           chmod +x /tmp/opa
           /tmp/opa check policies/agent-authorization.rego policies/agent-authorization_test.rego
           /tmp/opa test policies/agent-authorization.rego policies/agent-authorization_test.rego
+      - name: Smoke-test non-editable wheel CLI
+        run: |
+          python -m venv /tmp/wheel-venv
+          /tmp/wheel-venv/bin/python -m pip install .
+          /tmp/wheel-venv/bin/eas-gate check-files --root .
       - name: Security tests and release gate
         run: |
           PYTHONPATH=src python -m pytest tests security-tests -q

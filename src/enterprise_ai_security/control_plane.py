@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import json
-import time
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+import yaml
 
 from enterprise_ai_security.amounts import bound_amount_cents
 from enterprise_ai_security.audit import AuditLog
@@ -18,6 +20,7 @@ from enterprise_ai_security.exceptions import (
     ApprovalRequiredError,
     PolicyDeniedError,
     SecurityError,
+    TenantIsolationError,
 )
 from enterprise_ai_security.identity import TokenIssuer
 from enterprise_ai_security.model_gateway import ModelGateway
@@ -36,7 +39,10 @@ class ApprovalRecord:
     approval_id: str
     tool: str
     actor: str
+    subject: str
     tenant_id: str
+    run_id: str
+    approver: str
     amount_cents: int | None
     args_hash: str
     expires_at: int
@@ -59,15 +65,28 @@ class ControlPlane:
         breaker: CircuitBreaker | None = None,
         approval_ttl_seconds: int = 86400,
     ) -> None:
+        if (
+            isinstance(approval_ttl_seconds, bool)
+            or not isinstance(approval_ttl_seconds, int)
+            or approval_ttl_seconds <= 0
+        ):
+            raise ValueError("approval_ttl_seconds must be a positive integer")
         self.issuer = issuer
         self.policy = PolicyEngine(load_policy(policy_path))
         self.audit = AuditLog()
-        self.rag = rag or SecureRag()
+        if rag is not None:
+            self.rag = rag
+        else:
+            classification_path = policy_path.parent / "data-classification.yaml"
+            self.rag = SecureRag(
+                classification_policy_path=classification_path if classification_path.is_file() else None,
+            )
         self.sandbox = sandbox or ExecutionSandbox()
         self.breaker = breaker or CircuitBreaker()
         self.models = ModelGateway(self.policy)
         self._tools: dict[str, ToolHandler] = {}
         self._approvals: dict[str, ApprovalRecord] = {}
+        self._approval_lock = threading.Lock()
         self._approval_ttl_seconds = self._load_approval_ttl(policy_path, approval_ttl_seconds)
         if self.policy.bundle.kill_switch:
             self.breaker.kill()
@@ -76,17 +95,15 @@ class ControlPlane:
         approval_path = policy_path.parent / "human-approval-policy.yaml"
         if not approval_path.is_file():
             return fallback
-        import yaml
-
         raw = yaml.safe_load(approval_path.read_text(encoding="utf-8"))
         if not isinstance(raw, dict):
-            return fallback
-        section = raw.get("human_approval", {})
+            raise PolicyDeniedError("human approval policy must be a mapping")
+        section = raw.get("human_approval")
         if not isinstance(section, dict):
-            return fallback
+            raise PolicyDeniedError("human_approval section must be a mapping")
         timeout = section.get("timeout_seconds", fallback)
         if isinstance(timeout, bool) or not isinstance(timeout, int) or timeout <= 0:
-            return fallback
+            raise PolicyDeniedError("human_approval.timeout_seconds must be a positive integer")
         return timeout
 
     def _audit(
@@ -112,33 +129,76 @@ class ControlPlane:
     def register_tool(self, name: str, handler: ToolHandler) -> None:
         self._tools[name] = handler
 
-    def approve(self, approval_id: str, *, token: str, call: ToolCall) -> None:
+    def approve(
+        self,
+        approval_id: str,
+        *,
+        token: str,
+        call: ToolCall,
+        approver_token: str | None = None,
+    ) -> None:
+        if not isinstance(approval_id, str) or not approval_id.strip():
+            raise PolicyDeniedError("approval_id must be a non-empty string")
         claims = self.issuer.verify(token)
+        approver_id = claims.subject
+        if approver_token is not None:
+            approver_claims = self.issuer.verify(approver_token)
+            if approver_claims.tenant_id != claims.tenant_id:
+                raise TenantIsolationError("approver must belong to the same tenant")
+            if approver_claims.subject == claims.subject or approver_claims.agent_id == claims.agent_id:
+                raise PolicyDeniedError("self-approval is denied")
+            approver_id = approver_claims.subject
         amount = bound_amount_cents(call.amount_cents, call.arguments)
-        self._approvals[approval_id] = ApprovalRecord(
-            approval_id=approval_id,
-            tool=call.name,
-            actor=claims.agent_id,
-            tenant_id=claims.tenant_id,
-            amount_cents=amount,
-            args_hash=_args_hash(call.arguments),
-            expires_at=int(time.time()) + self._approval_ttl_seconds,
+        with self._approval_lock:
+            if approval_id in self._approvals:
+                raise PolicyDeniedError("approval_id already exists")
+            self._approvals[approval_id] = ApprovalRecord(
+                approval_id=approval_id,
+                tool=call.name,
+                actor=claims.agent_id,
+                subject=claims.subject,
+                tenant_id=claims.tenant_id,
+                run_id=claims.run_id,
+                approver=approver_id,
+                amount_cents=amount,
+                args_hash=_args_hash(call.arguments),
+                expires_at=self.issuer.now() + self._approval_ttl_seconds,
+            )
+        self._audit(
+            claims=claims,
+            action="approval.grant",
+            decision="allow",
+            details={
+                "approval_id": approval_id,
+                "tool": call.name,
+                "amount_cents": amount,
+                "approver": approver_id,
+            },
         )
 
-    def _approval_matches(self, approval_id: str | None, claims: SessionClaims, call: ToolCall) -> bool:
+    def _approval_matches_locked(
+        self,
+        approval_id: str | None,
+        claims: SessionClaims,
+        call: ToolCall,
+        amount: int | None,
+    ) -> ApprovalRecord | None:
         if approval_id is None:
-            return False
+            return None
         record = self._approvals.get(approval_id)
-        if record is None or record.used or record.expires_at < int(time.time()):
-            return False
-        amount = bound_amount_cents(call.amount_cents, call.arguments)
-        return (
+        if record is None or record.used or record.expires_at <= self.issuer.now():
+            return None
+        if (
             record.tool == call.name
             and record.actor == claims.agent_id
+            and record.subject == claims.subject
             and record.tenant_id == claims.tenant_id
+            and record.run_id == claims.run_id
             and record.amount_cents == amount
             and record.args_hash == _args_hash(call.arguments)
-        )
+        ):
+            return record
+        return None
 
     def _deny(
         self,
@@ -157,43 +217,73 @@ class ControlPlane:
         )
         return Decision(disposition="deny", code=error.code, reason=str(error), audit_id=event.event_id)
 
-    def authorize_tool(self, token: str, call: ToolCall, *, approval_id: str | None = None) -> Decision:
+    def _authorize_tool_internal(
+        self,
+        token: str,
+        call: ToolCall,
+        *,
+        approval_id: str | None = None,
+        require_handler: bool = False,
+        consume_approval: bool = False,
+    ) -> tuple[Decision, SessionClaims | None, ToolHandler | None]:
         claims: SessionClaims | None = None
         try:
             self.breaker.before_call()
             claims = self.issuer.verify(token)
             policy = self.policy.evaluate_tool(claims, call)
             amount = bound_amount_cents(call.amount_cents, call.arguments)
-            if (
-                policy.require_approval_above_cents is not None
-                and amount is not None
-                and amount > policy.require_approval_above_cents
-                and not self._approval_matches(approval_id, claims, call)
-            ):
-                event = self._audit(
-                    claims=claims,
-                    action=call.name,
-                    decision="ask",
-                    details={"amount_cents": amount},
-                )
-                return Decision(
-                    disposition="ask",
-                    code="APPROVAL_REQUIRED",
-                    reason="human approval is required",
-                    audit_id=event.event_id,
-                    obligations=("human_approval",),
-                )
-            if approval_id is not None and approval_id in self._approvals:
-                self._approvals[approval_id].used = True
+            needs_approval = self.policy.requires_approval(policy, amount)
+            handler: ToolHandler | None = None
+            if require_handler:
+                handler = self._tools.get(call.name)
+                if handler is None:
+                    raise PolicyDeniedError(f"tool {call.name} has no registered handler")
+            if needs_approval:
+                with self._approval_lock:
+                    record = self._approval_matches_locked(approval_id, claims, call, amount)
+                    if record is None:
+                        event = self._audit(
+                            claims=claims,
+                            action=call.name,
+                            decision="ask",
+                            details={"amount_cents": amount},
+                        )
+                        return (
+                            Decision(
+                                disposition="ask",
+                                code="APPROVAL_REQUIRED",
+                                reason="human approval is required",
+                                audit_id=event.event_id,
+                                obligations=("human_approval",),
+                            ),
+                            claims,
+                            None,
+                        )
+                    if consume_approval:
+                        record.used = True
             event = self._audit(
                 claims=claims,
                 action=call.name,
                 decision="allow",
                 details={"arguments": sorted(call.arguments)},
             )
-            return Decision(disposition="allow", code="ALLOW", reason="policy allowed", audit_id=event.event_id)
+            return (
+                Decision(disposition="allow", code="ALLOW", reason="policy allowed", audit_id=event.event_id),
+                claims,
+                handler,
+            )
         except SecurityError as exc:
-            return self._deny(claims=claims, action=call.name, error=exc)
+            return self._deny(claims=claims, action=call.name, error=exc), claims, None
+
+    def authorize_tool(self, token: str, call: ToolCall, *, approval_id: str | None = None) -> Decision:
+        decision, _claims, _handler = self._authorize_tool_internal(
+            token,
+            call,
+            approval_id=approval_id,
+            require_handler=False,
+            consume_approval=False,
+        )
+        return decision
 
     def invoke_tool(
         self,
@@ -202,17 +292,18 @@ class ControlPlane:
         *,
         approval_id: str | None = None,
     ) -> tuple[Decision, Any]:
-        decision = self.authorize_tool(token, call, approval_id=approval_id)
+        decision, claims, handler = self._authorize_tool_internal(
+            token,
+            call,
+            approval_id=approval_id,
+            require_handler=True,
+            consume_approval=True,
+        )
         if decision.disposition == "ask":
             raise ApprovalRequiredError(decision.reason)
         if not decision.allowed:
             raise PolicyDeniedError(decision.reason, code=decision.code)
-        handler = self._tools.get(call.name)
-        if handler is None:
-            error = PolicyDeniedError(f"tool {call.name} has no registered handler")
-            self._deny(claims=self.issuer.verify(token), action=call.name, error=error)
-            raise error
-        claims = self.issuer.verify(token)
+        assert claims is not None and handler is not None
         try:
             result = handler(claims, call.arguments)
         except Exception:
@@ -246,8 +337,12 @@ class ControlPlane:
         try:
             claims = self.issuer.verify(token)
             self.breaker.before_call()
+            if untrusted_document is not None and document is not None:
+                raise PolicyDeniedError("pass either untrusted_document or document, not both")
             document_text = untrusted_document
             if document is not None:
+                if document.tenant_id != claims.tenant_id:
+                    raise TenantIsolationError("cross-tenant document export is denied")
                 self.rag.assert_model_export(document)
                 document_text = document.body
             output = self.models.complete(
@@ -284,11 +379,23 @@ class ControlPlane:
         return document
 
     def retrieve_for_model(self, token: str, doc_id: str) -> Document:
-        document = self.retrieve(token, doc_id)
+        claims: SessionClaims | None = None
+        try:
+            claims = self.issuer.verify(token)
+            self.breaker.before_call()
+            document = self.rag.retrieve(claims, doc_id)
+        except SecurityError as exc:
+            self._deny(claims=claims, action="rag.retrieve", error=exc)
+            raise
+        self._audit(
+            claims=claims,
+            action="rag.retrieve",
+            decision="allow",
+            details={"doc_id": doc_id},
+        )
         try:
             self.rag.assert_model_export(document)
         except SecurityError as exc:
-            claims = self.issuer.verify(token)
             self._deny(claims=claims, action="rag.model_export", error=exc)
             raise
         return document
