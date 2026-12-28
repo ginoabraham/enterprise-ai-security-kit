@@ -23,11 +23,14 @@ safe_lookup = govern(
 
 # 2. Route model prompts (and optional retrieved documents) through complete().
 # Add the approved model ID to `allowed_models` in policies/tool-allowlist.yaml first.
-plane = ControlPlane(policy_path=Path("policies/tool-allowlist.yaml"), issuer=issuer)
+# Pass your real provider callable via `model=` (omit for the default mock backend).
+plane = ControlPlane(
+    policy_path=Path("policies/tool-allowlist.yaml"),
+    issuer=issuer,
+    model=my_provider_callable,
+)
 plane.register_tool("get_record", lambda _claims, args: lookup_record(**args))
 
-# Attach a real provider callable to plane.models._model (or subclass ModelGateway)
-# before calling complete() in production.
 reply = plane.complete(
     session_token,
     model_id="mock",

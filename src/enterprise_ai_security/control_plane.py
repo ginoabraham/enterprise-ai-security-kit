@@ -22,7 +22,7 @@ from enterprise_ai_security.exceptions import (
     TenantIsolationError,
 )
 from enterprise_ai_security.identity import TokenIssuer
-from enterprise_ai_security.model_gateway import ModelGateway
+from enterprise_ai_security.model_gateway import MockModel, ModelGateway
 from enterprise_ai_security.models import Decision, SessionClaims, ToolCall
 from enterprise_ai_security.policy import ApprovalPolicy, PolicyEngine, load_approval_policy, load_policy
 from enterprise_ai_security.rag import Document, SecureRag
@@ -62,6 +62,7 @@ class ControlPlane:
         rag: SecureRag | None = None,
         sandbox: ExecutionSandbox | None = None,
         breaker: CircuitBreaker | None = None,
+        model: MockModel | None = None,
         approval_ttl_seconds: int = 86400,
     ) -> None:
         if (
@@ -92,7 +93,7 @@ class ControlPlane:
             )
         self.sandbox = sandbox or ExecutionSandbox()
         self.breaker = breaker or CircuitBreaker()
-        self.models = ModelGateway(self.policy)
+        self.models = ModelGateway(self.policy, model=model)
         self._tools: dict[str, ToolHandler] = {}
         self._approvals: dict[str, ApprovalRecord] = {}
         self._approval_lock = threading.Lock()

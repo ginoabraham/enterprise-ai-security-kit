@@ -203,7 +203,7 @@ class PolicyEngine:
         return min(candidates) if candidates else None
 
     def requires_approval(self, policy: ToolPolicy, amount: int | None) -> bool:
-        if policy.admin:
+        if policy.admin and (self.approval_policy is None or self.approval_policy.require_for_admin):
             return True
         if self.bundle.autonomy_level == 0:
             return True
