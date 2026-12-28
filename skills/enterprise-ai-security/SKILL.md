@@ -20,9 +20,6 @@ A skill cannot guarantee that a model follows instructions.
 This kit is **NOT FOR CLAUDE**. Do not apply this skill to a
 Claude-backed system.
 
-Credit the original LedgerGuard repository:
-https://github.com/ginoabraham/ledgergaurd
-
 This skill belongs to the generic kit:
 https://github.com/ginoabraham/enterprise-ai-security-kit
 

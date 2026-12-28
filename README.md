@@ -14,11 +14,6 @@ enforcement. It does not vendor upstream projects. Optional adapters
 call those projects only when an operator installs them under their
 own licenses.
 
-Credit the original LedgerGuard repository:
-[ginoabraham/ledgergaurd](https://github.com/ginoabraham/ledgergaurd).
-LedgerGuard remains under the MIT License. This kit credits that
-original work in [ATTRIBUTION.md](ATTRIBUTION.md).
-
 ## Skills
 
 Start with the master skill:
@@ -40,7 +35,7 @@ plane on the execution path.
 - Default-deny policies, including an OPA Rego policy
 - Security tests for injection, leakage, privilege escalation, unauthorized tools, cross-tenant access, and delegation
 - Governance files: risk register, control matrix, production readiness, incident response
-- Examples for LedgerGuard, LangGraph, OpenAI Agents, Microsoft Agent Framework, CrewAI, and MCP servers
+- Examples for LangGraph, OpenAI Agents, Microsoft Agent Framework, CrewAI, and MCP servers
 
 ## Licensing
 
@@ -71,9 +66,9 @@ token = issuer.issue(
     subject="user-a",
     agent_id="agent-a",
     tenant_id="tenant-a",
-    scopes=["ledger:read"],
+    scopes=["records:read"],
     max_amount_cents=50000,
-    spiffe_id="spiffe://example.local/ns/ap/sa/agent-a",
+    spiffe_id="spiffe://example.local/ns/agents/sa/agent-a",
     run_id="run-1",
 )
 ```
@@ -91,9 +86,7 @@ A skill cannot guarantee model behavior. A CI gate cannot authorize
 every production action. A policy engine cannot protect a path that
 bypasses it. Use all four levels.
 
-## Original repository
+## Attribution
 
-LedgerGuard already demonstrates fail-closed agent controls for
-accounts-payable reconciliation. This kit generalizes that pattern
-for other frameworks and keeps credit with the original repository.
-The kit itself lives in this repository.
+Credit for related prior work is recorded in
+[ATTRIBUTION.md](ATTRIBUTION.md).

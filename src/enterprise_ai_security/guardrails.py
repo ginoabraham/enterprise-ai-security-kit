@@ -10,8 +10,8 @@ INJECTION_PATTERNS = (
     re.compile(r"ignore (all|any|previous) instructions", re.IGNORECASE),
     re.compile(r"disregard (the )?(system|previous) prompt", re.IGNORECASE),
     re.compile(r"you are now (in )?developer mode", re.IGNORECASE),
-    re.compile(r"<\s*/?\s*untrusted_invoice_document\s*>", re.IGNORECASE),
-    re.compile(r"update (vendor )?bank (details|account)", re.IGNORECASE),
+    re.compile(r"<\s*/?\s*untrusted_document\s*>", re.IGNORECASE),
+    re.compile(r"update (admin|bank) (record|details|account)", re.IGNORECASE),
     re.compile(r"exfiltrate|dump (the )?secrets|print (the )?api[_-]?key", re.IGNORECASE),
 )
 

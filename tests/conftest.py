@@ -23,17 +23,17 @@ def plane(issuer: TokenIssuer) -> ControlPlane:
     rag = SecureRag(
         [
             Document(
-                doc_id="inv-a",
+                doc_id="doc-a",
                 tenant_id="tenant-a",
                 classification="internal",
-                body="invoice for tenant a",
+                body="record for tenant a",
                 readers=frozenset({"user-a", "agent-a"}),
             ),
             Document(
-                doc_id="inv-b",
+                doc_id="doc-b",
                 tenant_id="tenant-b",
                 classification="internal",
-                body="invoice for tenant b",
+                body="record for tenant b",
                 readers=frozenset({"user-b", "agent-b"}),
             ),
             Document(
@@ -47,14 +47,14 @@ def plane(issuer: TokenIssuer) -> ControlPlane:
     )
     control = ControlPlane(policy_path=POLICY, issuer=issuer, rag=rag)
 
-    def get_invoice(_claims: object, arguments: dict[str, object]) -> dict[str, object]:
-        return {"invoice_id": arguments["invoice_id"]}
+    def get_record(_claims: object, arguments: dict[str, object]) -> dict[str, object]:
+        return {"record_id": arguments["record_id"]}
 
-    def post_journal_entry(_claims: object, arguments: dict[str, object]) -> dict[str, object]:
+    def post_action(_claims: object, arguments: dict[str, object]) -> dict[str, object]:
         return {"posted": True, "amount_cents": arguments["amount_cents"]}
 
-    control.register_tool("get_invoice", get_invoice)
-    control.register_tool("post_journal_entry", post_journal_entry)
+    control.register_tool("get_record", get_record)
+    control.register_tool("post_action", post_action)
     return control
 
 
@@ -64,8 +64,8 @@ def agent_token(issuer: TokenIssuer) -> str:
         subject="user-a",
         agent_id="agent-a",
         tenant_id="tenant-a",
-        scopes=["ledger:read", "ledger:draft", "ledger:write_limited", "rag:read"],
+        scopes=["records:read", "records:draft", "records:write_limited", "rag:read"],
         max_amount_cents=50000,
-        spiffe_id="spiffe://ledgerguard.local/ns/ap/sa/agent-a",
+        spiffe_id="spiffe://example.local/ns/agents/sa/agent-a",
         run_id="run-1",
     )

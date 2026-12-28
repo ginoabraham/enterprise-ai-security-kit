@@ -19,9 +19,9 @@ flowchart LR
     ModelGW --> Audit
 ```
 
-LedgerGuard is the original reference application. Its FastMCP gateway
-already enforces session JWTs, scopes, amount limits, and fail-closed
-denials. This kit extracts that pattern so other frameworks can use it.
+Every model call, tool call, and retrieval crosses this control plane.
+The gateway verifies the session, checks scopes and amount limits, and
+denies the action when a check fails.
 
 Optional enterprise attachments:
 

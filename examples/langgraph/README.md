@@ -6,11 +6,11 @@ Wrap each tool node with the kit gateway before the graph can call it.
 from enterprise_ai_security import govern
 
 safe_lookup = govern(
-    lookup_invoice,
+    lookup_record,
     policy="policies/tool-allowlist.yaml",
     issuer=issuer,
     token=session_token,
-    tool_name="get_invoice",
+    tool_name="get_record",
 )
 ```
 

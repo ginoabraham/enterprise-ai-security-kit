@@ -96,10 +96,10 @@ relicense those packages.
 - License: CC-BY-SA-4.0
 - Use in this kit: original verification checklist that cites AISVS. AISVS requirement text is not copied.
 
-## Original repository
+## Related prior work
 
 ### LedgerGuard
 - Source: https://github.com/ginoabraham/ledgergaurd
 - License: MIT
 - Copyright: 2026 ginoabraham
-- Use in this kit: reference application and source of the fail-closed gateway pattern
+- Use in this kit: credited related prior work. This kit does not vendor LedgerGuard source.

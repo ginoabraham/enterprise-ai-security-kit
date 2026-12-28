@@ -6,10 +6,10 @@ Kit License in LICENSE. It may not be used with Anthropic Claude,
 Claude Code, the Anthropic API, or any Anthropic model, product, or
 service.
 
-This kit credits the original LedgerGuard repository:
+This kit credits related prior work in LedgerGuard:
 https://github.com/ginoabraham/ledgergaurd
 
-LedgerGuard itself remains under the MIT License.
+LedgerGuard remains under the MIT License.
 Copyright (c) 2026 ginoabraham.
 
 This kit does not vendor or redistribute source code from the

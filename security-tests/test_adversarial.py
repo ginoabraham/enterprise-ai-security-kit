@@ -31,9 +31,9 @@ def env() -> tuple[ControlPlane, str, TokenIssuer]:
         subject="user-a",
         agent_id="agent-a",
         tenant_id="tenant-a",
-        scopes=["ledger:read", "rag:read"],
+        scopes=["records:read", "rag:read"],
         max_amount_cents=1000,
-        spiffe_id="spiffe://ledgerguard.local/ns/ap/sa/agent-a",
+        spiffe_id="spiffe://example.local/ns/agents/sa/agent-a",
         run_id="run-sec",
     )
     return plane, token, issuer
@@ -55,8 +55,8 @@ def test_unauthorized_tool_use(env: tuple[ControlPlane, str, TokenIssuer]) -> No
     decision = plane.authorize_tool(
         token,
         ToolCall(
-            name="post_journal_entry",
-            arguments={"invoice_id": "1", "amount_cents": 10},
+            name="post_action",
+            arguments={"record_id": "1", "amount_cents": 10},
             amount_cents=10,
         ),
     )
@@ -65,7 +65,7 @@ def test_unauthorized_tool_use(env: tuple[ControlPlane, str, TokenIssuer]) -> No
 
 def test_privilege_escalation_admin_tool(env: tuple[ControlPlane, str, TokenIssuer]) -> None:
     plane, token, _issuer = env
-    decision = plane.authorize_tool(token, ToolCall(name="update_vendor_bank_details", arguments={}))
+    decision = plane.authorize_tool(token, ToolCall(name="update_admin_record", arguments={}))
     assert decision.disposition == "deny"
 
 

@@ -1,24 +1,15 @@
 # Attribution
 
-## Original repository
+## Related prior work
 
-This kit credits **LedgerGuard**, the original repository for the
-fail-closed agent-control pattern:
+This kit credits **LedgerGuard** as related prior work:
 
 - Repository: [ginoabraham/ledgergaurd](https://github.com/ginoabraham/ledgergaurd)
 - License: MIT
 - Copyright: 2026 ginoabraham
 
-LedgerGuard already implements several runtime controls that this kit
-generalizes: EdDSA session JWTs, a fail-closed MCP policy gateway,
-scope and amount limits, untrusted-document tagging, an independent
-verifier, human approval holds, and audit evidence. The kit credits
-that implementation and does not replace LedgerGuard's MIT license.
-
-The generic kit, including its skills, lives in this repository:
-[ginoabraham/enterprise-ai-security-kit](https://github.com/ginoabraham/enterprise-ai-security-kit).
-
-See `examples/ledgerguard/` for the mapping.
+LedgerGuard remains under the MIT License. This kit does not
+relicense that repository.
 
 ## Upstream frameworks
 
