@@ -86,7 +86,7 @@ Installed automatically with this package under their own licenses:
 - Source: https://github.com/OWASP/secure-agent-playbook
 - Pinned commit: `65d4efd2cd0b081d52101e9708792b944e4ddebb`
 - License: CC-BY-4.0
-- Use in this kit: vendored under `skills/third-party/owasp-secure-agent-playbook/` (`ai-security-skills/` and 3 `code-security-skills/` plus matching `plays/` and `templates/`). Upstream `data/` (`CC-BY-SA-4.0` AISVS/ASVS/LLM Top 10/OpenCRE extracts) and `scripts/` are excluded. See `UPSTREAM.md` for local adaptations (`allowed-tools` stripped, `license` added, `data/opencre/` and `data/asvs/` paths rewritten to official URLs).
+- Use in this kit: vendored under `skills/third-party/owasp-secure-agent-playbook/` (`ai-security-skills/` and 3 `code-security-skills/` plus matching `plays/` and `templates/`). Upstream `data/` (`CC-BY-SA-4.0` AISVS/ASVS/LLM Top 10/OpenCRE extracts) and `scripts/` are excluded. See `UPSTREAM.md` for local adaptations (`allowed-tools` stripped, `license` added, `data/opencre/` and `data/asvs/` paths rewritten to official URLs, `plays/` and `templates/` paths rewritten relative to each `SKILL.md`, and MAESTRO play link added).
 
 ### Arcanum Prompt Injection Taxonomy
 - Source: https://github.com/Arcanum-Sec/arc_pi_taxonomy

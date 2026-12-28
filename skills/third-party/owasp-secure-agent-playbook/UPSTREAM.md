@@ -26,3 +26,4 @@
 1. `ai-security-skills/skills/llm-risk-assess/SKILL.md`: removed `allowed-tools: Read, Grep, Glob, Bash, WebFetch, Agent` so the skill does not pre-approve shell, network, or subagent tools, and added `license: CC-BY-4.0`.
 2. `ai-security-skills/templates/{finding,report}.md` and `code-security-skills/templates/{finding,report}.md`: replaced dangling local `data/opencre/` path notes with `https://www.opencre.org`.
 3. `code-security-skills/plays/code-review-security.md`: replaced dangling local `data/asvs/V*.md` references with `ASVS V*` and linked to the official OWASP ASVS project URL.
+4. Rewrote `plays/` and `templates/` links in all 10 vendored `SKILL.md` files to `../../plays/` and `../../templates/` so they resolve relative to each `SKILL.md`, changed `templates/finding.md` to `finding.md` inside both `templates/report.md` files, and added an explicit `../../plays/multi-agentic-threat-model.md` pointer in `multi-agentic-threat-model/SKILL.md`.

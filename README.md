@@ -16,7 +16,7 @@ are vendored with attribution under `skills/third-party/`.
 Start with the master router skill and catalog:
 
 - [`skills/enterprise-ai-security/SKILL.md`](skills/enterprise-ai-security/SKILL.md) — 8-step workflow and router
-- [`skills/README.md`](skills/README.md) — full catalog of 5 original kit-runtime skills (MIT) plus vendored specialist skills from OWASP Secure Agent Playbook (CC-BY-4.0), SecuritySkills (MIT), and GenAI Security Advisor (Apache-2.0)
+- [`skills/README.md`](skills/README.md) — full catalog of 6 original kit-runtime and standards skills (MIT) plus 14 vendored specialist skills from OWASP Secure Agent Playbook (CC-BY-4.0), SecuritySkills (MIT), and GenAI Security Advisor (Apache-2.0)
 
 ShareAlike (`CC-BY-SA-4.0`) data packs and research corpora are excluded.
 A skill cannot guarantee model behavior. Keep the runtime control plane
@@ -24,7 +24,7 @@ on the execution path.
 
 ## What it includes
 
-- Master router skill (`enterprise-ai-security`), 5 original kit-runtime skills, and 14 vendored specialist skills (see [`skills/README.md`](skills/README.md))
+- Master router skill (`enterprise-ai-security`), 6 original kit-runtime and standards skills, and 14 vendored specialist skills (see [`skills/README.md`](skills/README.md))
 - A fail-closed local control plane using YAML policies (`tool-allowlist.yaml`, `human-approval-policy.yaml`, `delegation-policy.yaml`, `data-classification.yaml`), HS256 session tokens, in-memory `SecureRag`, `ControlPlane.run_command()` sandboxed subprocess execution, and hash-chained audit logging
 - An optional OPA Rego policy (`policies/agent-authorization.rego`), OpenFGA model (`runtime/secure-rag/authorization-model.fga`), and thin optional adapters for AGT, OPA, OpenFGA, SPIRE, NeMo Guardrails, Agentgateway, and Promptfoo
 - Security tests for injection, leakage, privilege escalation, unauthorized tools, cross-tenant access, and delegation

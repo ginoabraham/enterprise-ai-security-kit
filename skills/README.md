@@ -9,7 +9,7 @@ implementation and verification to the original kit-runtime skills and
 `src/enterprise_ai_security/`. Skills are advisory—keep the runtime control
 plane on the execution path.
 
-## Original kit-runtime skills (MIT)
+## Original kit-runtime and standards skills (MIT)
 
 | Skill | Path | When to use |
 |---|---|---|
@@ -19,6 +19,7 @@ plane on the execution path.
 | `kit-identity-delegation` | `kit-identity-delegation/SKILL.md` | Run-bound tokens, SPIFFE IDs, `delegation-policy.yaml`, revocation cascade |
 | `kit-secure-rag` | `kit-secure-rag/SKILL.md` | `SecureRag`, `data-classification.yaml`, `retrieve_for_model()`, optional OpenFGA |
 | `kit-sandbox-operations` | `kit-sandbox-operations/SKILL.md` | `ExecutionSandbox`, `run_command()`, kill switch, half-open breaker probes |
+| `kit-nist-atlas-review` | `kit-nist-atlas-review/SKILL.md` | NIST AI RMF 1.0 (`Govern`, `Map`, `Measure`, `Manage`) and MITRE ATLAS stage-mapping procedures |
 
 ## Vendored specialist skills (`skills/third-party/`)
 

@@ -22,7 +22,7 @@
 
 ## Findings Detail
 
-[Include full findings using templates/finding.md format]
+[Include full findings using finding.md format]
 
 ## Out of Scope
 

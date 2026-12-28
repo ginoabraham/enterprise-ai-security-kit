@@ -29,14 +29,19 @@ def _frontmatter(path: Path) -> dict[str, object]:
 def test_master_skill_links_all_exist() -> None:
     master = (SKILLS / "enterprise-ai-security" / "SKILL.md").read_text(encoding="utf-8")
     referenced = re.findall(r"`(skills/[^`]+SKILL\.md)`", master)
-    assert len(referenced) >= 19
+    assert len(set(referenced)) == 20
     for rel in referenced:
         assert (ROOT / rel).is_file(), f"missing skill referenced by SKILL.md: {rel}"
+    # Every workflow step (1..8) must route to at least one concrete skill or script.
+    for step_num in range(1, 9):
+        match = re.search(rf"### {step_num}\. .+?(?=\n### |\n## )", master, re.DOTALL)
+        assert match is not None, f"missing step {step_num} in master SKILL.md"
+        assert "skills/" in match.group(0), f"step {step_num} does not route to any skill"
 
 
 def test_all_skills_have_valid_frontmatter_and_safe_tools() -> None:
     skill_files = sorted(SKILLS.rglob("SKILL.md"))
-    assert len(skill_files) == 20
+    assert len(skill_files) == 21
     forbidden_tools = {"Bash", "WebFetch", "Agent"}
     for path in skill_files:
         fm = _frontmatter(path)
@@ -69,14 +74,26 @@ def test_no_sharealike_data_or_broken_links_in_vendored_skills() -> None:
     assert not list(THIRD_PARTY.rglob("data"))
     assert not list(THIRD_PARTY.rglob("*.py"))
 
-    # Verify OWASP play/template references resolve inside each plugin folder.
+    # Verify OWASP play/template references resolve directly from each SKILL.md's parent folder.
     owasp = THIRD_PARTY / "owasp-secure-agent-playbook"
     for plugin in ("ai-security-skills", "code-security-skills"):
         plugin_dir = owasp / plugin
         for skill in (plugin_dir / "skills").glob("*/SKILL.md"):
             text = skill.read_text(encoding="utf-8")
-            for rel in re.findall(r"`((?:plays|templates)/[^`]+\.md)`", text):
-                assert (plugin_dir / rel).is_file(), f"{skill} references missing {rel}"
+            refs = re.findall(r"`((?:\.\./)+(?:plays|templates)/[^`]+\.md)`", text)
+            assert refs, f"{skill} must link to its play/template relative to SKILL.md"
+            assert not re.search(r"`(?:plays|templates)/", text), f"{skill} still has non-relative play/template path"
+            for rel in refs:
+                assert (skill.parent / rel).resolve().is_file(), f"{skill} broken link {rel}"
+        report = (plugin_dir / "templates" / "report.md").read_text(encoding="utf-8")
+        assert "templates/finding.md" not in report
+        assert (plugin_dir / "templates" / "finding.md").is_file()
+
+    # Explicitly confirm MAESTRO skill points to its play.
+    maestro_text = (
+        owasp / "ai-security-skills" / "skills" / "multi-agentic-threat-model" / "SKILL.md"
+    ).read_text(encoding="utf-8")
+    assert "../../plays/multi-agentic-threat-model.md" in maestro_text
 
     # Verify SecuritySkills relative schema links resolve.
     ss = THIRD_PARTY / "securityskills"
@@ -90,6 +107,32 @@ def test_autonomy_levels_yaml_matches_runtime_constant() -> None:
     raw = yaml.safe_load((ROOT / "policies" / "autonomy-levels.yaml").read_text(encoding="utf-8"))
     assert isinstance(raw, dict) and isinstance(raw.get("levels"), dict)
     assert set(raw["levels"].keys()) == set(ALLOWED_AUTONOMY_LEVELS)
+
+
+def test_approval_policy_invariants_cannot_be_weakened(tmp_path: Path) -> None:
+    import pytest
+
+    from enterprise_ai_security.exceptions import PolicyDeniedError
+    from enterprise_ai_security.policy import PolicyEngine, load_approval_policy, load_policy
+
+    bad_admin = tmp_path / "bad-admin.yaml"
+    bad_admin.write_text(
+        "human_approval:\n  required_when:\n    - tool_admin: false\n  timeout_seconds: 60\n  on_timeout: deny\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(PolicyDeniedError):
+        load_approval_policy(bad_admin)
+
+    bad_disp = tmp_path / "bad-disp.yaml"
+    bad_disp.write_text(
+        "human_approval:\n  required_when:\n    - disposition: allow\n  timeout_seconds: 60\n  on_timeout: deny\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(PolicyDeniedError):
+        load_approval_policy(bad_disp)
+
+    engine = PolicyEngine(load_policy(POLICY))
+    assert engine.requires_approval(engine.tool_policy("update_admin_record"), None)
 
 
 def test_control_plane_accepts_public_model_callable() -> None:

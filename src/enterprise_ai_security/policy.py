@@ -57,8 +57,6 @@ ALLOWED_AUTONOMY_LEVELS = frozenset({0, 1, 2, 3})
 @dataclass(frozen=True)
 class ApprovalPolicy:
     required_when_amount_at_or_above: int | None = None
-    require_for_admin: bool = True
-    require_for_ask: bool = True
     timeout_seconds: int = 86400
     on_timeout: str = "deny"
 
@@ -80,8 +78,6 @@ def load_approval_policy(path: Path, *, fallback_timeout_seconds: int = 86400) -
     if not isinstance(required_when, list):
         raise PolicyDeniedError("human_approval.required_when must be a list")
     threshold: int | None = None
-    require_for_admin = True
-    require_for_ask = True
     for entry in required_when:
         if not isinstance(entry, dict) or len(entry) != 1:
             raise PolicyDeniedError("each human_approval.required_when rule must be a single-key mapping")
@@ -90,19 +86,17 @@ def load_approval_policy(path: Path, *, fallback_timeout_seconds: int = 86400) -
             checked = require_amount_cents(value, f"human_approval.{key}")
             threshold = checked if threshold is None else min(threshold, checked)
         elif key == "tool_admin":
+            # Invariant check: admin tools remain denied to agent sessions; cannot be weakened.
             if not _as_bool(value, "human_approval.tool_admin"):
                 raise PolicyDeniedError("human_approval.tool_admin cannot be false")
-            require_for_admin = True
         elif key == "disposition":
+            # Invariant check: approval holds always emit disposition "ask".
             if value != "ask":
                 raise PolicyDeniedError("human_approval.disposition must be ask")
-            require_for_ask = True
         else:
             raise PolicyDeniedError(f"unsupported human_approval.required_when rule: {key}")
     return ApprovalPolicy(
         required_when_amount_at_or_above=threshold,
-        require_for_admin=require_for_admin,
-        require_for_ask=require_for_ask,
         timeout_seconds=timeout,
         on_timeout=on_timeout,
     )
@@ -203,7 +197,7 @@ class PolicyEngine:
         return min(candidates) if candidates else None
 
     def requires_approval(self, policy: ToolPolicy, amount: int | None) -> bool:
-        if policy.admin and (self.approval_policy is None or self.approval_policy.require_for_admin):
+        if policy.admin:
             return True
         if self.bundle.autonomy_level == 0:
             return True

@@ -6,7 +6,7 @@ license: CC-BY-4.0
 
 # Multi-Agentic System Threat Modeling
 
-Conduct comprehensive threat modeling for multi-agent systems using the Cloud Security Alliance (CSA) MAESTRO framework's 7-layer architecture and OWASP Multi-Agentic System Threat Modeling Guide v1.0.
+Conduct comprehensive threat modeling for multi-agent systems using the Cloud Security Alliance (CSA) MAESTRO framework's 7-layer architecture and OWASP Multi-Agentic System Threat Modeling Guide v1.0. Follow the full procedure in `../../plays/multi-agentic-threat-model.md`.
 
 ## Steps
 
@@ -36,7 +36,7 @@ Conduct comprehensive threat modeling for multi-agent systems using the Cloud Se
 
 ## Output
 
-Use the finding format from `templates/finding.md`. Produce:
+Use the finding format from `../../templates/finding.md`. Produce:
 - **MAESTRO 7-Layer Architecture Map** — System decomposition across all layers
 - **Layer-Specific Threat Assessment** — Detailed analysis for each MAESTRO layer
 - **Cross-Layer Attack Chain Analysis** — Multi-layer threat scenarios
