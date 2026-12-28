@@ -7,6 +7,19 @@ from dataclasses import dataclass
 from enterprise_ai_security.exceptions import TenantIsolationError
 from enterprise_ai_security.models import SessionClaims
 
+CLASSIFICATION_SCOPES = {
+    "public": "rag:read",
+    "internal": "rag:read",
+    "confidential": "rag:confidential",
+    "restricted": "rag:restricted",
+}
+MODEL_EXPORT = {
+    "public": True,
+    "internal": True,
+    "confidential": False,
+    "restricted": False,
+}
+
 
 @dataclass(frozen=True)
 class Document:
@@ -35,9 +48,22 @@ class SecureRag:
         if document.tenant_id != claims.tenant_id:
             raise TenantIsolationError("cross-tenant retrieval is denied")
         allowed_reader = claims.subject in document.readers or claims.agent_id in document.readers
-        tuple_allowed = (claims.subject, "reader", f"document:{doc_id}") in self._tuples
+        tuple_allowed = (claims.subject, "reader", f"document:{doc_id}") in self._tuples or (
+            claims.agent_id,
+            "reader",
+            f"document:{doc_id}",
+        ) in self._tuples
         if not allowed_reader and not tuple_allowed:
             raise TenantIsolationError("caller is not a reader of this document")
-        if document.classification == "confidential" and "rag:confidential" not in claims.scopes:
-            raise TenantIsolationError("confidential retrieval requires rag:confidential")
+        classification = document.classification.strip().lower()
+        required_scope = CLASSIFICATION_SCOPES.get(classification)
+        if required_scope is None:
+            raise TenantIsolationError("document classification is not recognized")
+        if required_scope not in claims.scopes:
+            raise TenantIsolationError(f"{classification} retrieval requires {required_scope}")
         return document
+
+    def assert_model_export(self, document: Document) -> None:
+        classification = document.classification.strip().lower()
+        if not MODEL_EXPORT.get(classification, False):
+            raise TenantIsolationError("document classification cannot be exported to a model")

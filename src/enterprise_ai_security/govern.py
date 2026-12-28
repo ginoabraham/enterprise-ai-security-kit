@@ -6,6 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypeVar
 
+from enterprise_ai_security.amounts import require_amount_cents
 from enterprise_ai_security.control_plane import ControlPlane
 from enterprise_ai_security.identity import TokenIssuer
 from enterprise_ai_security.models import ToolCall
@@ -37,10 +38,11 @@ def govern(
 
     def wrapped(**kwargs: Any) -> Any:
         amount = kwargs.get("amount_cents")
+        checked_amount = None if amount is None else require_amount_cents(amount)
         call = ToolCall(
             name=name,
             arguments=kwargs,
-            amount_cents=amount if isinstance(amount, int) and not isinstance(amount, bool) else None,
+            amount_cents=checked_amount,
         )
         _decision, result = plane.invoke_tool(token, call)
         return result

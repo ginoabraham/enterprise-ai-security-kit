@@ -3,10 +3,20 @@
 from __future__ import annotations
 
 import json
+import re
 import urllib.error
 import urllib.request
 from typing import Any
 from urllib.parse import urlparse
+
+from enterprise_ai_security.exceptions import PolicyDeniedError
+
+_STORE_ID = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
 
 
 def check(
@@ -20,7 +30,9 @@ def check(
 ) -> bool:
     parsed = urlparse(api_url)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        raise RuntimeError("OpenFGA URL must be http or https")
+        raise PolicyDeniedError("OpenFGA URL must be http or https")
+    if not _STORE_ID.fullmatch(store_id):
+        raise PolicyDeniedError("OpenFGA store_id is invalid")
     body: dict[str, Any] = {"tuple_key": {"user": user, "relation": relation, "object": obj}}
     request = urllib.request.Request(  # noqa: S310
         f"{api_url.rstrip('/')}/stores/{store_id}/check",
@@ -28,9 +40,12 @@ def check(
         headers={"Content-Type": "application/json"},
         method="POST",
     )
+    opener = urllib.request.build_opener(_NoRedirect)
     try:
-        with urllib.request.urlopen(request, timeout=timeout_seconds) as response:  # noqa: S310  # nosec B310
+        with opener.open(request, timeout=timeout_seconds) as response:
             payload = json.loads(response.read().decode("utf-8"))
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
-        raise RuntimeError("OpenFGA check failed closed") from exc
-    return bool(payload.get("allowed", False))
+        raise PolicyDeniedError("OpenFGA check failed closed") from exc
+    if not isinstance(payload, dict) or payload.get("allowed") is not True:
+        return False
+    return True

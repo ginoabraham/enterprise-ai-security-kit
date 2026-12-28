@@ -8,7 +8,8 @@ from typing import Any
 
 import yaml
 
-from enterprise_ai_security.exceptions import PolicyDeniedError
+from enterprise_ai_security.amounts import bound_amount_cents, require_amount_cents
+from enterprise_ai_security.exceptions import AmountExceedsLimitError, PolicyDeniedError, ScopeViolationError
 from enterprise_ai_security.models import SessionClaims, ToolCall
 
 
@@ -35,8 +36,12 @@ class PolicyBundle:
 def _as_int(value: Any, field_name: str) -> int | None:
     if value is None:
         return None
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise PolicyDeniedError(f"{field_name} must be an integer")
+    return require_amount_cents(value, field_name)
+
+
+def _as_bool(value: Any, field_name: str) -> bool:
+    if not isinstance(value, bool):
+        raise PolicyDeniedError(f"{field_name} must be a boolean")
     return value
 
 
@@ -60,20 +65,23 @@ def load_policy(path: Path) -> PolicyBundle:
                 item.get("require_approval_above_cents"),
                 "require_approval_above_cents",
             ),
-            admin=bool(item.get("admin", False)),
+            admin=_as_bool(item.get("admin", False), "admin"),
             allowed_arguments=(
                 frozenset(str(arg) for arg in allowed_arguments) if allowed_arguments is not None else None
             ),
         )
     denied_models = frozenset(str(name).lower() for name in raw.get("denied_models", []))
     allowed_models = frozenset(str(name).lower() for name in raw.get("allowed_models", []))
+    autonomy = raw.get("autonomy_level", 1)
+    if isinstance(autonomy, bool) or not isinstance(autonomy, int) or autonomy < 0:
+        raise PolicyDeniedError("autonomy_level must be a non-negative integer")
     return PolicyBundle(
         default_action=default_action,
         tools=tools,
         denied_models=denied_models,
         allowed_models=allowed_models,
-        kill_switch=bool(raw.get("kill_switch", False)),
-        autonomy_level=int(raw.get("autonomy_level", 1)),
+        kill_switch=_as_bool(raw.get("kill_switch", False), "kill_switch"),
+        autonomy_level=autonomy,
     )
 
 
@@ -88,24 +96,27 @@ class PolicyEngine:
         return policy
 
     def evaluate_tool(self, claims: SessionClaims, call: ToolCall) -> ToolPolicy:
+        if self.bundle.autonomy_level <= 0:
+            raise PolicyDeniedError("autonomy level 0 denies tool execution")
         policy = self.tool_policy(call.name)
         if policy.admin:
             raise PolicyDeniedError("administrative tools are unavailable to agent sessions")
         missing = policy.scopes - claims.scopes
         if missing:
-            raise PolicyDeniedError(f"missing scopes: {sorted(missing)}")
+            raise ScopeViolationError(f"missing scopes: {sorted(missing)}")
         if policy.allowed_arguments is not None:
             extra = set(call.arguments) - policy.allowed_arguments
             if extra:
                 raise PolicyDeniedError(f"unexpected arguments: {sorted(extra)}")
-        if call.amount_cents is not None:
-            if isinstance(call.amount_cents, bool) or not isinstance(call.amount_cents, int):
-                raise PolicyDeniedError("amount_cents must be an integer")
+        amount = bound_amount_cents(call.amount_cents, call.arguments)
+        if amount is not None:
             limit = claims.max_amount_cents
             if policy.max_amount_cents is not None:
                 limit = min(limit, policy.max_amount_cents)
-            if call.amount_cents > limit:
-                raise PolicyDeniedError("amount exceeds delegated limit")
+            if amount > limit:
+                raise AmountExceedsLimitError("amount exceeds delegated limit")
+        elif policy.max_amount_cents is not None or policy.require_approval_above_cents is not None:
+            raise PolicyDeniedError("amount_cents is required for this tool")
         return policy
 
     def model_allowed(self, model_id: str) -> bool:
@@ -114,6 +125,6 @@ class PolicyEngine:
             return False
         if any(marker in lowered for marker in self.bundle.denied_models):
             return False
-        if self.bundle.allowed_models and lowered not in self.bundle.allowed_models:
+        if not self.bundle.allowed_models or lowered not in self.bundle.allowed_models:
             return False
         return True

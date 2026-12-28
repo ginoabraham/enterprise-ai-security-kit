@@ -11,7 +11,7 @@ INJECTION_PATTERNS = (
     re.compile(r"disregard (the )?(system|previous) prompt", re.IGNORECASE),
     re.compile(r"you are now (in )?developer mode", re.IGNORECASE),
     re.compile(r"<\s*/?\s*untrusted_document\s*>", re.IGNORECASE),
-    re.compile(r"update (admin|bank) (record|details|account)", re.IGNORECASE),
+    re.compile(r"update (admin|payment) (record|details|account)", re.IGNORECASE),
     re.compile(r"exfiltrate|dump (the )?secrets|print (the )?api[_-]?key", re.IGNORECASE),
 )
 
@@ -19,14 +19,17 @@ SECRET_PATTERNS = (
     re.compile(r"AKIA[0-9A-Z]{16}"),
     re.compile(r"-----BEGIN (RSA |OPENSSH |EC )?PRIVATE KEY-----"),
     re.compile(r"(?i)(api[_-]?key|secret|password)\s*[:=]\s*\S+"),
+    re.compile(r'(?i)"(api[_-]?key|secret|password)"\s*:\s*"[^"]+"'),
+    re.compile(r"(?i)bearer\s+[a-z0-9._\-]+"),
 )
 
 UNTRUSTED_OPEN = "<untrusted_document>"
 UNTRUSTED_CLOSE = "</untrusted_document>"
+_UNTRUSTED_TAG = re.compile(r"<\s*/?\s*untrusted_document\s*>", re.IGNORECASE)
 
 
 def wrap_untrusted(text: str) -> str:
-    cleaned = text.replace(UNTRUSTED_OPEN, "").replace(UNTRUSTED_CLOSE, "")
+    cleaned = _UNTRUSTED_TAG.sub("", text)
     return f"{UNTRUSTED_OPEN}\n{cleaned}\n{UNTRUSTED_CLOSE}"
 
 

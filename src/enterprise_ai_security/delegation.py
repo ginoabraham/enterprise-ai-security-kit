@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from enterprise_ai_security.exceptions import DelegationError
-from enterprise_ai_security.identity import TokenIssuer
+from enterprise_ai_security.amounts import require_amount_cents
+from enterprise_ai_security.exceptions import DelegationError, PolicyDeniedError
+from enterprise_ai_security.identity import TokenIssuer, parse_spiffe_id
 from enterprise_ai_security.models import SessionClaims
 
 
@@ -20,12 +21,20 @@ def delegate(
     requested = frozenset(scopes)
     if not requested.issubset(parent.scopes):
         raise DelegationError("delegated scopes must be a subset of the parent session")
-    if "agent:admin" in requested or any(scope.endswith(":admin") for scope in requested):
+    if "agent:admin" in requested or any(
+        scope.endswith(":admin") or scope.startswith("admin:") for scope in requested
+    ):
         raise DelegationError("administrative scopes cannot be delegated")
-    if not isinstance(max_amount_cents, int) or isinstance(max_amount_cents, bool):
-        raise DelegationError("max_amount_cents must be an integer")
-    if max_amount_cents > parent.max_amount_cents:
+    try:
+        checked_amount = require_amount_cents(max_amount_cents, "max_amount_cents")
+    except PolicyDeniedError as exc:
+        raise DelegationError("max_amount_cents must be a non-negative integer") from exc
+    if checked_amount > parent.max_amount_cents:
         raise DelegationError("delegated amount limit cannot exceed the parent limit")
+    parent_domain, _parent_path = parse_spiffe_id(parent.spiffe_id)
+    child_domain, _child_path = parse_spiffe_id(child_spiffe_id)
+    if child_domain != parent_domain:
+        raise DelegationError("delegated SPIFFE ID must stay in the parent trust domain")
     if run_id != parent.run_id:
         raise DelegationError("delegation must stay inside the parent run")
     return issuer.issue(
@@ -33,7 +42,7 @@ def delegate(
         agent_id=child_agent_id,
         tenant_id=parent.tenant_id,
         scopes=sorted(requested),
-        max_amount_cents=max_amount_cents,
+        max_amount_cents=checked_amount,
         spiffe_id=child_spiffe_id,
         run_id=run_id,
         delegated_by=parent.agent_id,

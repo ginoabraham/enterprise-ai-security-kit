@@ -8,7 +8,8 @@ from typing import Any
 
 import jwt
 
-from enterprise_ai_security.exceptions import UnauthenticatedError
+from enterprise_ai_security.amounts import require_amount_cents
+from enterprise_ai_security.exceptions import PolicyDeniedError, UnauthenticatedError
 from enterprise_ai_security.models import SessionClaims
 
 SPIFFE_PREFIX = "spiffe://"
@@ -23,6 +24,11 @@ def parse_spiffe_id(spiffe_id: str) -> tuple[str, str]:
     trust_domain, path = remainder.split("/", 1)
     if not trust_domain or not path:
         raise UnauthenticatedError("SPIFFE ID is incomplete")
+    if any(marker in spiffe_id for marker in (" ", "\t", "?", "#", "@", "..")):
+        raise UnauthenticatedError("SPIFFE ID contains a forbidden character")
+    segments = [trust_domain, *path.split("/")]
+    if any(not segment or segment in {".", ".."} for segment in segments):
+        raise UnauthenticatedError("SPIFFE ID path is invalid")
     return trust_domain, path
 
 
@@ -53,8 +59,14 @@ class TokenIssuer:
         ttl_seconds: int = 900,
         delegated_by: str | None = None,
     ) -> str:
-        if not isinstance(max_amount_cents, int) or isinstance(max_amount_cents, bool):
-            raise TypeError("max_amount_cents must be an int")
+        try:
+            require_amount_cents(max_amount_cents, "max_amount_cents")
+        except PolicyDeniedError as exc:
+            raise TypeError("max_amount_cents must be a non-negative integer") from exc
+        if ttl_seconds <= 0:
+            raise ValueError("ttl_seconds must be positive")
+        if not subject or not agent_id or not tenant_id or not run_id:
+            raise ValueError("subject, agent_id, tenant_id, and run_id are required")
         parse_spiffe_id(spiffe_id)
         now = int(time.time())
         jti = str(uuid.uuid4())
@@ -101,7 +113,7 @@ class TokenIssuer:
         if not isinstance(scopes_raw, list):
             raise UnauthenticatedError("session token scopes are invalid")
         max_amount = payload.get("max_amount_cents")
-        if not isinstance(max_amount, int) or isinstance(max_amount, bool):
+        if not isinstance(max_amount, int) or isinstance(max_amount, bool) or max_amount < 0:
             raise UnauthenticatedError("session token amount limit is invalid")
         spiffe_id = str(payload.get("spiffe_id", ""))
         parse_spiffe_id(spiffe_id)

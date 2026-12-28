@@ -2,31 +2,50 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from enterprise_ai_security.amounts import bound_amount_cents
 from enterprise_ai_security.audit import AuditLog
 from enterprise_ai_security.circuit_breaker import CircuitBreaker
 from enterprise_ai_security.delegation import delegate
 from enterprise_ai_security.exceptions import (
-    AmountExceedsLimitError,
     ApprovalRequiredError,
-    KillSwitchError,
     PolicyDeniedError,
-    ScopeViolationError,
     SecurityError,
 )
 from enterprise_ai_security.identity import TokenIssuer
 from enterprise_ai_security.model_gateway import ModelGateway
 from enterprise_ai_security.models import Decision, SessionClaims, ToolCall
-
-__all__ = ["ControlPlane", "Decision", "ToolHandler"]
 from enterprise_ai_security.policy import PolicyEngine, load_policy
 from enterprise_ai_security.rag import Document, SecureRag
 from enterprise_ai_security.sandbox import ExecutionSandbox
 
 ToolHandler = Callable[[SessionClaims, dict[str, Any]], Any]
+
+__all__ = ["ControlPlane", "Decision", "ToolHandler"]
+
+
+@dataclass
+class ApprovalRecord:
+    approval_id: str
+    tool: str
+    actor: str
+    tenant_id: str
+    amount_cents: int | None
+    args_hash: str
+    expires_at: int
+    used: bool = False
+
+
+def _args_hash(arguments: dict[str, Any]) -> str:
+    encoded = json.dumps(arguments, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
 class ControlPlane:
@@ -38,6 +57,7 @@ class ControlPlane:
         rag: SecureRag | None = None,
         sandbox: ExecutionSandbox | None = None,
         breaker: CircuitBreaker | None = None,
+        approval_ttl_seconds: int = 86400,
     ) -> None:
         self.issuer = issuer
         self.policy = PolicyEngine(load_policy(policy_path))
@@ -47,15 +67,41 @@ class ControlPlane:
         self.breaker = breaker or CircuitBreaker()
         self.models = ModelGateway(self.policy)
         self._tools: dict[str, ToolHandler] = {}
-        self._approvals: set[str] = set()
+        self._approvals: dict[str, ApprovalRecord] = {}
+        self._approval_ttl_seconds = approval_ttl_seconds
         if self.policy.bundle.kill_switch:
             self.breaker.kill()
 
     def register_tool(self, name: str, handler: ToolHandler) -> None:
         self._tools[name] = handler
 
-    def approve(self, approval_id: str) -> None:
-        self._approvals.add(approval_id)
+    def approve(self, approval_id: str, *, token: str, call: ToolCall) -> None:
+        claims = self.issuer.verify(token)
+        amount = bound_amount_cents(call.amount_cents, call.arguments)
+        self._approvals[approval_id] = ApprovalRecord(
+            approval_id=approval_id,
+            tool=call.name,
+            actor=claims.agent_id,
+            tenant_id=claims.tenant_id,
+            amount_cents=amount,
+            args_hash=_args_hash(call.arguments),
+            expires_at=int(time.time()) + self._approval_ttl_seconds,
+        )
+
+    def _approval_matches(self, approval_id: str | None, claims: SessionClaims, call: ToolCall) -> bool:
+        if approval_id is None:
+            return False
+        record = self._approvals.get(approval_id)
+        if record is None or record.used or record.expires_at < int(time.time()):
+            return False
+        amount = bound_amount_cents(call.amount_cents, call.arguments)
+        return (
+            record.tool == call.name
+            and record.actor == claims.agent_id
+            and record.tenant_id == claims.tenant_id
+            and record.amount_cents == amount
+            and record.args_hash == _args_hash(call.arguments)
+        )
 
     def _deny(
         self,
@@ -80,18 +126,19 @@ class ControlPlane:
             self.breaker.before_call()
             claims = self.issuer.verify(token)
             policy = self.policy.evaluate_tool(claims, call)
+            amount = bound_amount_cents(call.amount_cents, call.arguments)
             if (
                 policy.require_approval_above_cents is not None
-                and call.amount_cents is not None
-                and call.amount_cents > policy.require_approval_above_cents
-                and (approval_id is None or approval_id not in self._approvals)
+                and amount is not None
+                and amount > policy.require_approval_above_cents
+                and not self._approval_matches(approval_id, claims, call)
             ):
                 event = self.audit.append(
                     action=call.name,
                     decision="ask",
                     actor=claims.agent_id,
                     tenant_id=claims.tenant_id,
-                    details={"amount_cents": call.amount_cents},
+                    details={"amount_cents": amount},
                 )
                 return Decision(
                     disposition="ask",
@@ -100,6 +147,8 @@ class ControlPlane:
                     audit_id=event.event_id,
                     obligations=("human_approval",),
                 )
+            if approval_id is not None and approval_id in self._approvals:
+                self._approvals[approval_id].used = True
             event = self.audit.append(
                 action=call.name,
                 decision="allow",
@@ -108,16 +157,7 @@ class ControlPlane:
                 details={"arguments": sorted(call.arguments)},
             )
             return Decision(disposition="allow", code="ALLOW", reason="policy allowed", audit_id=event.event_id)
-        except PolicyDeniedError as exc:
-            message = str(exc)
-            if "scope" in message:
-                mapped: SecurityError = ScopeViolationError(message)
-            elif "amount" in message:
-                mapped = AmountExceedsLimitError(message)
-            else:
-                mapped = exc
-            return self._deny(claims=claims, action=call.name, error=mapped)
-        except (SecurityError, KillSwitchError) as exc:
+        except SecurityError as exc:
             return self._deny(claims=claims, action=call.name, error=exc)
 
     def invoke_tool(
@@ -134,20 +174,37 @@ class ControlPlane:
             raise PolicyDeniedError(decision.reason, code=decision.code)
         handler = self._tools.get(call.name)
         if handler is None:
-            raise PolicyDeniedError(f"tool {call.name} has no registered handler")
+            error = PolicyDeniedError(f"tool {call.name} has no registered handler")
+            self._deny(claims=self.issuer.verify(token), action=call.name, error=error)
+            raise error
         claims = self.issuer.verify(token)
         try:
             result = handler(claims, call.arguments)
         except Exception:
             self.breaker.record_failure()
+            self.audit.append(
+                action=call.name,
+                decision="error",
+                actor=claims.agent_id,
+                tenant_id=claims.tenant_id,
+                details={"outcome": "failure"},
+            )
             raise
         self.breaker.record_success()
+        self.audit.append(
+            action=call.name,
+            decision="allow",
+            actor=claims.agent_id,
+            tenant_id=claims.tenant_id,
+            details={"outcome": "success"},
+        )
         return decision, result
 
     def complete(self, token: str, *, model_id: str, user_text: str, untrusted_document: str | None = None) -> str:
-        claims = self.issuer.verify(token)
-        self.breaker.before_call()
+        claims: SessionClaims | None = None
         try:
+            claims = self.issuer.verify(token)
+            self.breaker.before_call()
             output = self.models.complete(
                 model_id=model_id,
                 user_text=user_text,
@@ -166,8 +223,10 @@ class ControlPlane:
         return output
 
     def retrieve(self, token: str, doc_id: str) -> Document:
-        claims = self.issuer.verify(token)
+        claims: SessionClaims | None = None
         try:
+            claims = self.issuer.verify(token)
+            self.breaker.before_call()
             document = self.rag.retrieve(claims, doc_id)
         except SecurityError as exc:
             self._deny(claims=claims, action="rag.retrieve", error=exc)
@@ -181,6 +240,16 @@ class ControlPlane:
         )
         return document
 
+    def retrieve_for_model(self, token: str, doc_id: str) -> Document:
+        document = self.retrieve(token, doc_id)
+        try:
+            self.rag.assert_model_export(document)
+        except SecurityError as exc:
+            claims = self.issuer.verify(token)
+            self._deny(claims=claims, action="rag.model_export", error=exc)
+            raise
+        return document
+
     def delegate_session(
         self,
         token: str,
@@ -190,8 +259,10 @@ class ControlPlane:
         scopes: list[str],
         max_amount_cents: int,
     ) -> str:
-        claims = self.issuer.verify(token)
+        claims: SessionClaims | None = None
         try:
+            claims = self.issuer.verify(token)
+            self.breaker.before_call()
             child = delegate(
                 self.issuer,
                 claims,

@@ -12,6 +12,8 @@ allow if {
 }
 
 required_scopes_present if {
+  input.tool.scopes
+  input.session.scopes
   required := {s | s := input.tool.scopes[_]}
   granted := {s | s := input.session.scopes[_]}
   required - granted == set()
@@ -19,10 +21,13 @@ required_scopes_present if {
 
 amount_within_limit if {
   not input.tool.amount_cents
+  not input.tool.max_amount_cents
 }
 
 amount_within_limit if {
   is_number(input.tool.amount_cents)
+  floor(input.tool.amount_cents) == input.tool.amount_cents
+  input.tool.amount_cents >= 0
   input.tool.amount_cents <= input.session.max_amount_cents
   input.tool.amount_cents <= input.tool.max_amount_cents
 }
