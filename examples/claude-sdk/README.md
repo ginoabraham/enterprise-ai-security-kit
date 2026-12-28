@@ -12,16 +12,7 @@ from pathlib import Path
 from enterprise_ai_security import ControlPlane, govern
 from enterprise_ai_security.models import ToolCall
 
-# 1. Govern individual callables exposed as SDK tools.
-safe_lookup = govern(
-    lookup_record,
-    policy="policies/tool-allowlist.yaml",
-    issuer=issuer,
-    token=session_token,
-    tool_name="get_record",
-)
-
-# 2. Route model prompts (and optional retrieved documents) through complete().
+# 1. Create one shared ControlPlane so audit, approvals, and kill switch stay unified.
 # Add the approved model ID to `allowed_models` in policies/tool-allowlist.yaml first.
 # Pass your real provider callable via `model=` (omit for the default mock backend).
 plane = ControlPlane(
@@ -29,8 +20,16 @@ plane = ControlPlane(
     issuer=issuer,
     model=my_provider_callable,
 )
-plane.register_tool("get_record", lambda _claims, args: lookup_record(**args))
 
+# 2. Govern individual callables exposed as SDK tools on the shared plane.
+safe_lookup = govern(
+    lookup_record,
+    plane=plane,
+    token=session_token,
+    tool_name="get_record",
+)
+
+# 3. Route model prompts (and optional retrieved documents) through complete().
 reply = plane.complete(
     session_token,
     model_id="mock",

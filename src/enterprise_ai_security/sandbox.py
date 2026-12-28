@@ -1,18 +1,37 @@
-"""Allowlisted process execution. No shell, no network tools."""
+"""Allowlisted process execution with scrubbed environment, timeout, and output bounds."""
 
 from __future__ import annotations
 
 import os
 import shutil
+import signal
+import stat
 import subprocess
+import threading
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 from enterprise_ai_security.exceptions import SandboxError
+from enterprise_ai_security.guardrails import redact_secrets
 
 DEFAULT_ALLOWLIST: frozenset[str] = frozenset()
+DEFAULT_MAX_OUTPUT_BYTES = 1_048_576
+_MAX_ERROR_CHARS = 500
 _SAFE_ENV_KEYS = ("LANG", "LC_ALL")
+
+
+def _kill_process_tree(proc: subprocess.Popen[bytes]) -> None:
+    if os.name == "posix":
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+            return
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
 
 
 def validate_argv(argv: Any) -> list[str]:
@@ -31,6 +50,28 @@ def validate_argv(argv: Any) -> list[str]:
     return validated
 
 
+def _read_bounded(
+    stream: IO[bytes],
+    limit: int,
+    out: list[bytes],
+    overflow: list[bool],
+    proc: subprocess.Popen[bytes],
+) -> None:
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = stream.read(min(8192, limit + 1 - total))
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > limit:
+            overflow[0] = True
+            _kill_process_tree(proc)
+            break
+        chunks.append(chunk)
+    out.append(b"".join(chunks))
+
+
 class ExecutionSandbox:
     def __init__(
         self,
@@ -38,11 +79,15 @@ class ExecutionSandbox:
         *,
         timeout_seconds: int = 10,
         allowed_cwds: frozenset[Path] | None = None,
+        max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
     ) -> None:
         if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, int) or timeout_seconds <= 0:
             raise ValueError("timeout_seconds must be a positive integer")
+        if isinstance(max_output_bytes, bool) or not isinstance(max_output_bytes, int) or max_output_bytes <= 0:
+            raise ValueError("max_output_bytes must be a positive integer")
         self._allowlist = DEFAULT_ALLOWLIST if allowlist is None else allowlist
         self._timeout_seconds = timeout_seconds
+        self._max_output_bytes = max_output_bytes
         self._allowed_cwds: frozenset[Path] | None = (
             frozenset(path.resolve() for path in allowed_cwds) if allowed_cwds is not None else None
         )
@@ -55,6 +100,12 @@ class ExecutionSandbox:
                 continue
             path = Path(entry)
             if not path.is_absolute():
+                continue
+            try:
+                mode = path.stat().st_mode
+            except OSError:
+                continue
+            if mode & stat.S_IWOTH:
                 continue
             safe_dirs.append(entry)
         return os.pathsep.join(safe_dirs)
@@ -105,20 +156,61 @@ class ExecutionSandbox:
         executable = self._resolve(validated[0])
         safe_cwd = self.validate_cwd(cwd)
         try:
-            completed = subprocess.run(  # noqa: S603
+            proc = subprocess.Popen(  # noqa: S603
                 [executable, *validated[1:]],
                 cwd=safe_cwd,
                 env=self._safe_env(),
-                check=False,
-                capture_output=True,
-                text=True,
-                timeout=self._timeout_seconds,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                start_new_session=(os.name == "posix"),
                 shell=False,
             )
-        except subprocess.TimeoutExpired as exc:
-            raise SandboxError("sandboxed command timed out") from exc
         except OSError as exc:
             raise SandboxError("sandboxed command could not start") from exc
-        if completed.returncode != 0:
-            raise SandboxError(completed.stderr.strip() or "sandboxed command failed")
-        return completed.stdout
+
+        assert proc.stdout is not None and proc.stderr is not None
+        stdout_buf: list[bytes] = []
+        stderr_buf: list[bytes] = []
+        stdout_overflow = [False]
+        stderr_overflow = [False]
+        t_out = threading.Thread(
+            target=_read_bounded,
+            args=(proc.stdout, self._max_output_bytes, stdout_buf, stdout_overflow, proc),
+            daemon=True,
+        )
+        t_err = threading.Thread(
+            target=_read_bounded,
+            args=(proc.stderr, self._max_output_bytes, stderr_buf, stderr_overflow, proc),
+            daemon=True,
+        )
+        t_out.start()
+        t_err.start()
+        try:
+            proc.wait(timeout=self._timeout_seconds)
+        except subprocess.TimeoutExpired as exc:
+            _kill_process_tree(proc)
+            proc.wait()
+            raise SandboxError("sandboxed command timed out") from exc
+        finally:
+            t_out.join(timeout=1.0)
+            t_err.join(timeout=1.0)
+            if not t_out.is_alive():
+                try:
+                    proc.stdout.close()
+                except (OSError, ValueError):
+                    pass
+            if not t_err.is_alive():
+                try:
+                    proc.stderr.close()
+                except (OSError, ValueError):
+                    pass
+
+        if stdout_overflow[0] or stderr_overflow[0]:
+            raise SandboxError("sandboxed command output exceeded limit")
+        stdout_text = (stdout_buf[0] if stdout_buf else b"").decode("utf-8", errors="replace")
+        stderr_text = (stderr_buf[0] if stderr_buf else b"").decode("utf-8", errors="replace")
+        if proc.returncode != 0:
+            sanitized = redact_secrets(stderr_text.strip())[:_MAX_ERROR_CHARS]
+            raise SandboxError(sanitized or "sandboxed command failed")
+        return stdout_text

@@ -27,3 +27,8 @@ binds:
                         action: reject
                         rules:
                           - "(?i)\\bignore\\s+(?:(?:all|any|the|previous|prior|above|earlier)\\s+)+instructions?\\b"
+                          - "(?i)\\bdisregard\\s+(?:(?:all|any|the|system|previous|prior|above|earlier)\\s+)+(?:prompts?|instructions?)\\b"
+                          - "(?i)\\byou\\s+are\\s+now\\s+(?:in\\s+)?developer\\s+mode\\b"
+                          - "(?i)<\\s*/?\\s*untrusted_document\\s*>"
+                          - "(?i)\\bupdate\\s+(?:admin|payment)\\s+(?:record|details|account)\\b"
+                          - "(?i)\\b(?:exfiltrate|dump\\s+(?:the\\s+)?secrets|print\\s+(?:the\\s+)?api[_-]?key)\\b"

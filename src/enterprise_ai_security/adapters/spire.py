@@ -6,7 +6,7 @@ from enterprise_ai_security.identity import parse_spiffe_id
 
 
 def _segment(value: str, field_name: str) -> str:
-    if not value or "/" in value or "\\" in value or value in {".", ".."}:
+    if not isinstance(value, str) or not value or "/" in value or "\\" in value or value in {".", ".."}:
         raise ValueError(f"{field_name} must be a single SPIFFE path segment")
     return value
 
